@@ -1,0 +1,75 @@
+import { z } from 'zod';
+import { config } from '../../config.ts';
+import { BREW_SESSION_STATUSES } from '../../database/brewSessions/queries.ts';
+
+const maxLiter = config.maxVolumeLiter;
+
+// ----- Invoer -----
+
+export const StartBrewSessionInput = z
+  .object({
+    recipe_id: z
+      .number({ error: 'recipe_id is verplicht en moet een getal zijn' })
+      .int()
+      .positive()
+      .meta({ description: 'Id van het recept (GET /api/recipes)' }),
+    volume_l: z
+      .number({ error: 'volume is verplicht en moet een getal zijn' })
+      .positive('volume moet groter zijn dan 0 liter')
+      .max(maxLiter, `volume mag maximaal ${maxLiter} liter zijn`)
+      .meta({ description: `Te brouwen volume in liter, groter dan 0 en hoogstens ${maxLiter} (MAX_VOLUME_LITER)` }),
+  })
+  .strict()
+  .meta({ example: { recipe_id: 1, volume_l: 25 } });
+
+// ----- Antwoorden -----
+
+const geschaaldReceptVoorbeeld = {
+  recipe_id: 1,
+  name: 'Citra Breeze IPA',
+  beer_style: 'Session IPA',
+  base_volume_l: 20,
+  volume_l: 25,
+  scale_factor: 1.25,
+  water: { mash_water_l: 22.5, sparge_water_l: 15 },
+  ingredients: [{ ingredient_id: 1, name: 'Pilsner Malt', manufacturer: 'Dingemans', amount_g: 5000 }],
+  hops: [{ id: 1, hop_id: 1, name: 'Citra', alpha_acid_percentage: 12, type: 1, origin: 'USA', amount_g: 25, boil_time_min: 60 }],
+  extras: [],
+  mash_schedule: { steps: [{ step_nr: 1, temperature_c: 65, duration_min: 60 }] },
+  fermentation_schedule: { steps: [{ step_nr: 1, temperature_c: 20, duration_days: 10 }] },
+};
+
+const toestelVoorbeeld = (mac: string, message_id: string) => ({ mac, message_id });
+
+export const BrewSession = z
+  .object({
+    id: z.number().int(),
+    recipe_id: z.number().int().nullable().meta({ description: 'null als het recept intussen verwijderd is' }),
+    volume_l: z.number().meta({ description: 'Te brouwen volume in liter' }),
+    scale_factor: z.number().meta({ description: 'volume_l / base_volume_l van het recept' }),
+    status: z.enum(BREW_SESSION_STATUSES),
+    started_at: z.string().meta({ description: 'Tijdstip in het formaat "JJJJ-MM-DD uu:mm:ss"' }),
+    ended_at: z.string().nullable(),
+    recipe_snapshot: z
+      .record(z.string(), z.unknown())
+      .meta({ description: 'Kopie van het geschaalde recept zoals het naar ketel en kast ging' }),
+    devices: z
+      .object({
+        ketel: z.object({ mac: z.string(), message_id: z.string() }),
+        kast: z.object({ mac: z.string(), message_id: z.string() }),
+      })
+      .meta({ description: 'De toestellen die het recept bevestigden, met de message_id van hun ack' }),
+  })
+  .meta({
+    example: {
+      id: 1,
+      recipe_id: 1,
+      volume_l: 25,
+      scale_factor: 1.25,
+      status: 'gestart',
+      started_at: '2026-11-26 10:00:00',
+      ended_at: null,
+      recipe_snapshot: geschaaldReceptVoorbeeld,
+      devices: { ketel: toestelVoorbeeld('a4cf12b3c8e0', 'b41d07aa'), kast: toestelVoorbeeld('a4cf12b3c8e1', '9c02e5f1') },
+    },
+  });
