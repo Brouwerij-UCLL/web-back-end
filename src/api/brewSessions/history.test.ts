@@ -183,7 +183,7 @@ describe(`historiek: per recept de ${BREW_SESSION_HISTORY} recentste sessies`, (
     const res = await fetch(`${baseUrl}/api/brew-sessions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ recipe_id: GOUD, volume_l: 25 }),
+      body: JSON.stringify({ recipe_id: GOUD, volume_l: 25, mac: KETEL }),
     });
 
     assert.equal(res.status, 201);
@@ -215,7 +215,7 @@ describe('GET /api/recipes/{id}/brew-sessions', () => {
     const res = await fetch(`${baseUrl}/api/brew-sessions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ recipe_id: GOUD, volume_l: 25 }),
+      body: JSON.stringify({ recipe_id: GOUD, volume_l: 25, mac: KETEL }),
     });
     const gestart = await res.json();
     stuurVerslag(verslag); // sluit de gestarte sessie af
@@ -237,7 +237,7 @@ describe('GET /api/recipes/{id}/brew-sessions', () => {
     assert.deepEqual(eerste.report, verslag, 'wat de ketel effectief deed');
     for (const sessie of body) {
       assert.deepEqual(Object.keys(sessie).sort(), [
-        'ended_at', 'id', 'recipe_id', 'recipe_snapshot', 'report', 'scale_factor', 'started_at', 'status', 'volume_l',
+        'ended_at', 'id', 'mac', 'recipe_id', 'recipe_snapshot', 'report', 'scale_factor', 'started_at', 'status', 'volume_l',
       ]);
     }
   });

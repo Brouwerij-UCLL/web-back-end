@@ -25,6 +25,7 @@ export type BrewSession<Snapshot = unknown> = {
   status: BrewSessionStatus;
   started_at: string;
   ended_at: string | null;
+  mac: string | null; // de installatie waarnaar het recept gepusht werd; null als die onbekend is
 };
 
 export type NewBrewSession<Snapshot = unknown> = {
@@ -32,11 +33,12 @@ export type NewBrewSession<Snapshot = unknown> = {
   volume_l: number | null;
   scale_factor: number | null;
   recipe_snapshot: Snapshot;
+  mac?: string | null;
 };
 
 type Rij = Omit<BrewSession, 'recipe_snapshot' | 'report'> & { recipe_snapshot: string; report: string | null };
 
-const kolommen = 'id, recipe_id, volume_l, scale_factor, recipe_snapshot, report, status, started_at, ended_at';
+const kolommen = 'id, recipe_id, volume_l, scale_factor, recipe_snapshot, report, status, started_at, ended_at, mac';
 
 function naarSessie(rij: Rij): BrewSession {
   return { ...rij, recipe_snapshot: JSON.parse(rij.recipe_snapshot), report: rij.report === null ? null : JSON.parse(rij.report) };
@@ -47,8 +49,8 @@ function naarSessie(rij: Rij): BrewSession {
 export function createBrewSession<Snapshot>(sessie: NewBrewSession<Snapshot>): BrewSession<Snapshot> {
   return inTransactie(() => {
     const { lastInsertRowid } = db
-      .prepare('INSERT INTO brew_sessions (recipe_id, volume_l, scale_factor, recipe_snapshot) VALUES (?, ?, ?, ?)')
-      .run(sessie.recipe_id, sessie.volume_l, sessie.scale_factor, JSON.stringify(sessie.recipe_snapshot));
+      .prepare('INSERT INTO brew_sessions (recipe_id, volume_l, scale_factor, recipe_snapshot, mac) VALUES (?, ?, ?, ?, ?)')
+      .run(sessie.recipe_id, sessie.volume_l, sessie.scale_factor, JSON.stringify(sessie.recipe_snapshot), sessie.mac ?? null);
     beperkHistoriek(sessie.recipe_id);
     return getBrewSession(Number(lastInsertRowid)) as BrewSession<Snapshot>;
   });
@@ -117,11 +119,13 @@ export function getBrewSession(id: number): BrewSession | undefined {
   return rij ? naarSessie({ ...rij }) : undefined;
 }
 
-// De sessie die nog loopt (gestart of bezig); undefined als er geen is.
-export function getRunningBrewSession(): BrewSession | undefined {
+// De sessie die nog loopt (gestart of bezig) op deze installatie; undefined als er geen is.
+export function getRunningBrewSession(mac: string): BrewSession | undefined {
   const rij = db
-    .prepare(`SELECT ${kolommen} FROM brew_sessions WHERE status IN (${LOPEND.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 1`)
-    .get(...LOPEND) as Rij | undefined;
+    .prepare(
+      `SELECT ${kolommen} FROM brew_sessions WHERE mac = ? AND status IN (${LOPEND.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 1`,
+    )
+    .get(mac, ...LOPEND) as Rij | undefined;
   return rij ? naarSessie({ ...rij }) : undefined;
 }
 

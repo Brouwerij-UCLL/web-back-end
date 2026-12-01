@@ -162,6 +162,13 @@ Een nieuw toestel met een bezette naam krijgt meteen een cijfer; bij een statusw
 
 Het toestel bevestigt op `brouwer/<mac>/ack` met `{"message_id": "…", "ok": true}`, of `{"message_id": "…", "ok": false, "fout": "…"}`. Het endpoint wacht daarop en antwoordt `200` (geladen), `502` (toestel weigerde), `504` (geen ack binnen 10 s), `409` (toestel offline of `recept` staat niet in zijn `commands`) of `503` (geen verbinding met de broker).
 
+### Brouwsessie laten beginnen
+
+Pushen en beginnen zijn twee aparte stappen:
+
+1. **Recept pushen:** `POST /api/brew-sessions` met `{"recipe_id": 1, "volume_l": 25, "mac": "3c0f02d73ff4"}`. De installatie met die mac krijgt het volledige geschaalde recept (water, mout, hop, extra's, maisch-, kook- en vergistingsschema) met de `session_id` op `brouwer/<mac>/cmd/recept` (QoS 2). Na haar `ack` is de sessie `gestart` (`201`). Per installatie loopt er hoogstens één sessie (`409`). Een onbekende installatie geeft `404`; offline of zonder `recept` in haar `commands` geeft `503`. Bevestigt ze niet of weigert ze (`504`/`502`), dan is de sessie `mislukt`.
+2. **Beginnen:** `POST /api/brew-sessions/{id}/start` (zonder body) stuurt `{"message_id": "…", "data": {"session_id": 1}}` naar `brouwer/<mac>/cmd/start` (QoS 1) van de installatie van die sessie. Na haar `ack` is de sessie `bezig` (`200`). Antwoorden: `404` (onbekende sessie), `409` (sessie is niet `gestart`), `502` (installatie weigerde), `503` (installatie offline of onbekend, `start` niet in haar `commands`, of geen verbinding met de broker), `504` (geen ack binnen 10 s). Bij `502` en `504` blijft de sessie `gestart`, zodat je opnieuw kan proberen.
+
 ### Status van de back-end
 
 De back-end volgt dezelfde verbindingsregels als de toestellen. Na het verbinden publiceert hij `brouwer/server/status` = `online` (retained, QoS 1); als last will staat daar `offline`. Bij een gewone stop (Ctrl+C, `systemctl stop/restart`) stuurt hij eerst zelf `offline`. Ketel en kast kunnen op dit topic abonneren om te weten of de back-end er is. Keepalive 30 s, client-id `brouwer-server-<willekeurig>`.
