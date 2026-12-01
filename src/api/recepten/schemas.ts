@@ -70,6 +70,15 @@ export const ReceptIdParams = z
   })
   .meta({ example: { id: 2 } });
 
+export const RecipePageParams = z
+  .object({
+    page: z.coerce.number().int().positive('page moet een positief geheel getal zijn').meta({
+      description: 'Paginanummer vanaf 1; elke pagina bevat maximaal 8 recepten',
+      example: 2,
+    }),
+  })
+  .meta({ example: { page: 2 } });
+
 export const RecipesQuery = z
   .object({
     orderBy: z

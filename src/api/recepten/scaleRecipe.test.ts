@@ -30,6 +30,7 @@ describe('Recept schalen (GET /api/recipes/:id/scaled)', () => {
 
     const verwachteFactor = Number((30 / vooraf.body.base_volume_l).toFixed(4));
     assert.equal(res.body.scale_factor, verwachteFactor);
+    assert.equal(res.body.recipe.base_volume_l, vooraf.body.base_volume_l);
 
     // Controleer of maisch- en vergistingsschema ongewijzigd zijn gebleven
     assert.deepStrictEqual(res.body.mash_schedule, vooraf.body.mash_schedule);
