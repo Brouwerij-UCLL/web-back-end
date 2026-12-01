@@ -66,11 +66,14 @@ recepten.route({
   method: 'get',
   path: '/page/:page',
   summary: 'Receptenpagina opvragen',
-  description: 'Geeft maximaal 8 recepten alfabetisch op naam. Geef het paginanummer mee in het URL-pad; paginanummers beginnen bij 1.',
+  description:
+    'Geeft maximaal 8 recepten op naam. Geef het paginanummer mee in het URL-pad; paginanummers beginnen bij 1. ' +
+    'Met `orderBy=desc` wordt de volgorde omgekeerd (Z tot A); standaard is A tot Z.',
   params: RecipePageParams,
+  query: RecipesQuery,
   response: RecipeList,
   responseDescription: 'De gevraagde pagina met maximaal 8 recepten',
-  handler: ({ params }) => getReceptenPagina(params.page),
+  handler: ({ params, query }) => getReceptenPagina(params.page, query.orderBy),
 });
 
 recepten.route({

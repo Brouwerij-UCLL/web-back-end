@@ -77,12 +77,13 @@ export function getRecepten(orderBy: 'asc' | 'desc' = 'asc'): RecipeSummary[] {
     .all() as RecipeSummary[];
 }
 
-export function getReceptenPagina(page: number = 1): RecipeSummary[] {
+export function getReceptenPagina(page: number = 1, orderBy: 'asc' | 'desc' = 'asc'): RecipeSummary[] {
+  const richting = orderBy === 'desc' ? 'DESC' : 'ASC';
   return db
     .prepare(`
       SELECT recipe_id AS id, name, beer_style, description, base_volume_l
       FROM recipes
-      ORDER BY name COLLATE NOCASE ASC
+      ORDER BY name COLLATE NOCASE ${richting}
       LIMIT ? OFFSET ?`)
     .all(RECEPTEN_PER_PAGINA, (page - 1) * RECEPTEN_PER_PAGINA) as RecipeSummary[];
 }

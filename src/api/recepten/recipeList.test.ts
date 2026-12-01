@@ -62,6 +62,12 @@ test('pagina 2 geeft recepten 9 tot en met 16', async () => {
   assert.deepEqual(await namen('/page/2'), alleRecepten.slice(8, 16));
 });
 
+test('paginering werkt ook van Z tot A', async () => {
+  const omgekeerd = await namen('?orderBy=desc');
+  assert.deepEqual(await namen('/page/1?orderBy=desc'), omgekeerd.slice(0, 8));
+  assert.deepEqual(await namen('/page/2?orderBy=desc'), omgekeerd.slice(8, 16));
+});
+
 test('een ongeldig paginanummer geeft 400', async () => {
   const response = await antwoord('/page/0');
   assert.equal(response.status, 400);
