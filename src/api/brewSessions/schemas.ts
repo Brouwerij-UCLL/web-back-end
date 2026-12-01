@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { config } from '../../config.ts';
 import { BREW_SESSION_STATUSES } from '../../database/brewSessions/queries.ts';
+import { DeviceParams } from '../devices/schemas.ts';
 
 const maxLiter = config.maxVolumeLiter;
 
@@ -18,9 +19,13 @@ export const StartBrewSessionInput = z
       .positive('volume moet groter zijn dan 0 liter')
       .max(maxLiter, `volume mag maximaal ${maxLiter} liter zijn`)
       .meta({ description: `Te brouwen volume in liter, groter dan 0 en hoogstens ${maxLiter} (MAX_VOLUME_LITER)` }),
+    mac: DeviceParams.shape.mac.meta({
+      description: 'MAC-adres van de installatie die het recept krijgt (GET /api/devices), 12 hexadecimale tekens zonder dubbelpunten',
+      example: '3c0f02d73ff4',
+    }),
   })
   .strict()
-  .meta({ example: { recipe_id: 1, volume_l: 25 } });
+  .meta({ example: { recipe_id: 1, volume_l: 25, mac: '3c0f02d73ff4' } });
 
 // ----- Antwoorden -----
 
@@ -40,8 +45,6 @@ const geschaaldReceptVoorbeeld = {
   fermentation_schedule: { steps: [{ step_nr: 1, temperature_c: 20, duration_days: 10 }] },
 };
 
-const toestelVoorbeeld = (mac: string, message_id: string) => ({ mac, message_id });
-
 export const BrewSession = z
   .object({
     id: z.number().int(),
@@ -54,12 +57,8 @@ export const BrewSession = z
     recipe_snapshot: z
       .record(z.string(), z.unknown())
       .meta({ description: 'Kopie van het geschaalde recept zoals het naar ketel en kast ging' }),
-    devices: z
-      .object({
-        ketel: z.object({ mac: z.string(), message_id: z.string() }),
-        kast: z.object({ mac: z.string(), message_id: z.string() }),
-      })
-      .meta({ description: 'De toestellen die het recept bevestigden, met de message_id van hun ack' }),
+    mac: z.string().meta({ description: 'De installatie die het recept kreeg; /start gaat naar diezelfde mac' }),
+    message_id: z.string().meta({ description: 'message_id van de ack waarmee de installatie het recept bevestigde' }),
   })
   .meta({
     example: {
@@ -71,7 +70,8 @@ export const BrewSession = z
       started_at: '2026-11-26 10:00:00',
       ended_at: null,
       recipe_snapshot: geschaaldReceptVoorbeeld,
-      devices: { ketel: toestelVoorbeeld('a4cf12b3c8e0', 'b41d07aa'), kast: toestelVoorbeeld('a4cf12b3c8e1', '9c02e5f1') },
+      mac: '3c0f02d73ff4',
+      message_id: 'b41d07aa',
     },
   });
 
@@ -112,6 +112,7 @@ const sessieVoorbeeld = {
   ended_at: '2026-12-01 13:10:00',
   recipe_snapshot: { recipe_id: 8, name: 'Boheems Goud', base_volume_l: 20, volume_l: 25, scale_factor: 1.25 },
   report: verslagVoorbeeld,
+  mac: '3c0f02d73ff4',
   comments: [opmerkingVoorbeeld],
 };
 
@@ -130,6 +131,7 @@ const historiekVelden = {
     .record(z.string(), z.unknown())
     .nullable()
     .meta({ description: 'Het verslag van de ketel (brouwer/<mac>/brouw/verslag): wat er effectief gebeurde; null zolang er geen is' }),
+  mac: z.string().nullable().meta({ description: 'De installatie van de sessie; null als die onbekend is' }),
   comments: z.array(BrewSessionComment).meta({ description: 'Opmerkingen bij de sessie, oudste eerst' }),
 };
 
@@ -155,11 +157,22 @@ export const RecentBrewSessionList = z.array(RecentBrewSession).meta({
   example: [{ ...sessieVoorbeeld, recipe_name: 'Boheems Goud' }],
 });
 
-// ----- Opmerkingen: POST en DELETE /api/brew-sessions/{id}/comments -----
+// ----- Brouwsessie laten beginnen: POST /api/brew-sessions/{id}/start -----
 
-export const BrewSessionIdParams = z
-  .object({ id: z.coerce.number().int().positive().meta({ description: 'Id van de brouwsessie', example: 12 }) })
-  .meta({ example: { id: 12 } });
+export const BrewSessionParams = z
+  .object({ id: z.coerce.number().int().positive().meta({ description: 'Id van de brouwsessie', example: 1 }) })
+  .meta({ example: { id: 1 } });
+
+export const RunBrewSessionResult = z
+  .object({
+    id: z.number().int(),
+    status: z.literal('bezig'),
+    mac: z.string().meta({ description: 'De installatie die cmd/start bevestigde' }),
+    message_id: z.string().meta({ description: 'message_id van haar ack' }),
+  })
+  .meta({ example: { id: 1, status: 'bezig', mac: '3c0f02d73ff4', message_id: '7f3a9c2e' } });
+
+// ----- Opmerkingen: POST en DELETE /api/brew-sessions/{id}/comments -----
 
 export const CommentParams = z
   .object({
