@@ -1,9 +1,50 @@
-import { createRoutes } from '../openapi/route.ts';
-import { runBrewSession } from './run.ts';
-import { BrewSession, BrewSessionParams, RunBrewSessionResult, StartBrewSessionInput } from './schemas.ts';
+import { getBrewSession, listBrewSessions } from '../../database/brewSessions/queries.ts';
+import { createRoutes, HttpFout } from '../openapi/route.ts';
+import { runBrewSession, stuurSessieOpdracht } from './run.ts';
+import {
+  BrewSession,
+  BrewSessionCommandResult,
+  BrewSessionDetail,
+  BrewSessionList,
+  BrewSessionParams,
+  BrewSessionQuery,
+  RunBrewSessionResult,
+  StartBrewSessionInput,
+} from './schemas.ts';
 import { startBrewSession } from './start.ts';
 
 export const brewSessions = createRoutes('/api/brew-sessions', 'brouwsessies');
+
+brewSessions.route({
+  method: 'get',
+  path: '/',
+  summary: 'Alle brouwsessies',
+  description:
+    'De bewaarde brouwsessies, recentste eerst. Met ?status= alleen die met die status (bv. bezig), met ?mac= alleen die ' +
+    'van één installatie; samen geeft ?mac=…&status=bezig de sessie die nu op die installatie loopt.',
+  query: BrewSessionQuery,
+  response: BrewSessionList,
+  responseDescription: 'De sessies; een lege lijst als er geen zijn',
+  handler: ({ query }) => listBrewSessions(query),
+});
+
+brewSessions.route({
+  method: 'get',
+  path: '/:id',
+  summary: 'Eén brouwsessie',
+  description:
+    'De sessie met het geschaalde recept zoals het gepusht werd (recipe_snapshot), haar status, of ze gepauzeerd is, ' +
+    'de installatie (mac) en na afloop het verslag van de ketel (report).',
+  params: BrewSessionParams,
+  response: BrewSessionDetail,
+  responseDescription: 'De brouwsessie',
+  errors: { 404: 'Er bestaat geen brouwsessie met dit id' },
+  handler: ({ params }) => {
+    const sessie = getBrewSession(params.id);
+    if (!sessie) throw new HttpFout(404, `brouwsessie ${params.id} niet gevonden`);
+    return sessie as typeof sessie & { recipe_snapshot: Record<string, unknown> };
+  },
+});
 
 brewSessions.route({
   method: 'post',
@@ -49,3 +90,54 @@ brewSessions.route({
   },
   handler: ({ params }) => runBrewSession(params.id),
 });
+
+// Besturen tijdens het brouwen: zelfde verloop als /start, met een andere opdracht en andere voorwaarden.
+const besturing = [
+  {
+    command: 'next',
+    summary: 'Naar de volgende stap',
+    wat: 'de opdracht next: de installatie sluit de huidige stap van het recept af en begint aan de volgende',
+    voorwaarde: 'De sessie moet bezig zijn en niet gepauzeerd.',
+    responseDescription: 'De installatie is naar de volgende stap gegaan',
+    conflict: 'De sessie is niet bezig (gestart, klaar of mislukt), is gepauzeerd, of hoort bij geen installatie',
+  },
+  {
+    command: 'pause',
+    summary: 'Brouwsessie pauzeren',
+    wat: 'de opdracht pause: de installatie houdt de huidige stap aan. Na de ack is paused true; de status blijft bezig',
+    voorwaarde: 'De sessie moet bezig zijn en niet al gepauzeerd.',
+    responseDescription: 'De installatie is gepauzeerd',
+    conflict: 'De sessie is niet bezig, is al gepauzeerd, of hoort bij geen installatie',
+  },
+  {
+    command: 'resume',
+    summary: 'Gepauzeerde brouwsessie laten verdergaan',
+    wat: 'de opdracht resume: de installatie gaat verder waar ze pauzeerde. Na de ack is paused false',
+    voorwaarde: 'De sessie moet bezig en gepauzeerd zijn.',
+    responseDescription: 'De installatie gaat verder',
+    conflict: 'De sessie is niet gepauzeerd, niet bezig, of hoort bij geen installatie',
+  },
+] as const;
+
+for (const b of besturing) {
+  brewSessions.route({
+    method: 'post',
+    path: `/:id/${b.command}`,
+    summary: b.summary,
+    description:
+      `Stuurt de installatie van de sessie ${b.wat}. Het bericht gaat naar brouwer/<mac>/cmd/${b.command} (QoS 1), als ` +
+      `{"message_id", "data": {"session_id"}}. ${b.voorwaarde} Weigert de installatie of antwoordt ze niet binnen ` +
+      '10 seconden, dan verandert er niets en kan het opnieuw.',
+    params: BrewSessionParams,
+    response: BrewSessionCommandResult,
+    responseDescription: b.responseDescription,
+    errors: {
+      404: 'Er bestaat geen brouwsessie met dit id',
+      409: b.conflict,
+      502: `De installatie antwoordde dat ze ${b.command} niet kon uitvoeren`,
+      503: `De installatie is offline, onbekend of kent de opdracht ${b.command} niet, of er is geen verbinding met de MQTT-broker`,
+      504: 'De installatie bevestigde niet binnen 10 seconden',
+    },
+    handler: ({ params }) => stuurSessieOpdracht(params.id, b.command),
+  });
+}
