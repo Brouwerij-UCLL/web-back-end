@@ -142,6 +142,41 @@ export const RecipeBrewSessionList = z.array(RecipeBrewSession).meta({
   ],
 });
 
+// ----- Sessies opvragen: GET /api/brew-sessions en GET /api/brew-sessions/{id} -----
+
+export const BrewSessionQuery = z
+  .object({
+    status: z
+      .enum(BREW_SESSION_STATUSES, { error: `status moet een van ${BREW_SESSION_STATUSES.join(', ')} zijn` })
+      .optional()
+      .meta({ description: 'Alleen sessies met deze status' }),
+    mac: DeviceParams.shape.mac.optional().meta({ description: 'Alleen sessies van deze installatie (12 hexadecimale tekens)' }),
+  })
+  .meta({ example: { status: 'bezig', mac: '3c0f02d73ff4' } });
+
+const sessieVoorbeeld = {
+  id: 1,
+  recipe_id: 1,
+  volume_l: 25,
+  scale_factor: 1.25,
+  status: 'bezig',
+  paused: false,
+  started_at: '2026-12-01 09:00:00',
+  ended_at: null,
+  recipe_snapshot: geschaaldReceptVoorbeeld,
+  report: null,
+  mac: '3c0f02d73ff4',
+};
+
+export const BrewSessionDetail = RecipeBrewSession.extend({
+  paused: z.boolean().meta({ description: 'true als de installatie gepauzeerd is (de status blijft dan bezig)' }),
+}).meta({ example: sessieVoorbeeld });
+
+export const BrewSessionList = z.array(BrewSessionDetail).meta({
+  description: 'De bewaarde sessies, recentste eerst',
+  example: [sessieVoorbeeld],
+});
+
 // ----- Brouwsessie laten beginnen: POST /api/brew-sessions/{id}/start -----
 
 export const BrewSessionParams = z
@@ -156,3 +191,16 @@ export const RunBrewSessionResult = z
     message_id: z.string().meta({ description: 'message_id van haar ack' }),
   })
   .meta({ example: { id: 1, status: 'bezig', mac: '3c0f02d73ff4', message_id: '7f3a9c2e' } });
+
+// ----- Besturen tijdens het brouwen: POST /api/brew-sessions/{id}/next, /pause, /resume -----
+
+export const BrewSessionCommandResult = z
+  .object({
+    id: z.number().int(),
+    command: z.enum(['next', 'pause', 'resume']).meta({ description: 'De opdracht die de installatie bevestigde' }),
+    status: z.enum(BREW_SESSION_STATUSES),
+    paused: z.boolean().meta({ description: 'Of de installatie nu gepauzeerd is' }),
+    mac: z.string().meta({ description: 'De installatie die de opdracht bevestigde' }),
+    message_id: z.string().meta({ description: 'message_id van haar ack' }),
+  })
+  .meta({ example: { id: 1, command: 'pause', status: 'bezig', paused: true, mac: '3c0f02d73ff4', message_id: '9a1c44d0' } });

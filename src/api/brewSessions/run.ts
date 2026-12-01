@@ -1,39 +1,109 @@
-import { getBrewSession, setBrewSessionStatus } from '../../database/brewSessions/queries.ts';
+import {
+  getBrewSession,
+  setBrewSessionPaused,
+  setBrewSessionStatus,
+  type BrewSession,
+} from '../../database/brewSessions/queries.ts';
 import { getDevice } from '../../database/devices/queries.ts';
 import { ACK_TIMEOUT_MS, AckTimeoutFout, GeenBrokerFout, stuurOpdracht } from '../../mqtt/opdrachten.ts';
 import { HttpFout } from '../openapi/route.ts';
 
-// Een gestarte brouwsessie (recept gepusht) laten beginnen: de installatie van de sessie krijgt cmd/start en na
-// haar ack is de sessie 'bezig'. Weigert ze of antwoordt ze niet, dan blijft de sessie 'gestart' en kan het opnieuw.
+// Opdrachten voor een brouwsessie die al naar een installatie gepusht is. Elke opdracht gaat naar de installatie
+// van de sessie (de mac uit het pushen) op brouwer/<mac>/cmd/<opdracht> als {"message_id", "data": {"session_id"}},
+// QoS 1. Pas na haar ack verandert de sessie; weigert ze of antwoordt ze niet, dan blijft alles zoals het was.
+//
+//   start   gestart            -> bezig        het gepushte recept laten beginnen
+//   next    bezig, niet gepauzeerd             naar de volgende stap van het recept
+//   pause   bezig, niet gepauzeerd -> gepauzeerd
+//   resume  bezig, gepauzeerd  -> niet gepauzeerd
 
-export async function runBrewSession(
+export type SessieOpdracht = 'start' | 'next' | 'pause' | 'resume';
+
+type Regel = {
+  mag: (sessie: BrewSession) => boolean; // mag de opdracht in deze toestand?
+  waarom: string; // uitleg bij 409 als het niet mag
+  verb: string; // voor foutmeldingen, bv. "niet begonnen"
+  naAck: (id: number) => void; // wat er na de ack in de database verandert
+};
+
+const REGELS: Record<SessieOpdracht, Regel> = {
+  start: {
+    mag: (s) => s.status === 'gestart',
+    waarom: 'alleen een gestarte sessie kan beginnen',
+    verb: 'niet begonnen',
+    naAck: (id) => setBrewSessionStatus(id, 'bezig'),
+  },
+  next: {
+    mag: (s) => s.status === 'bezig' && !s.paused,
+    waarom: 'alleen een bezige sessie die niet gepauzeerd is, kan naar de volgende stap',
+    verb: 'niet naar de volgende stap',
+    naAck: () => {},
+  },
+  pause: {
+    mag: (s) => s.status === 'bezig' && !s.paused,
+    waarom: 'alleen een bezige sessie die niet gepauzeerd is, kan pauzeren',
+    verb: 'niet gepauzeerd',
+    naAck: (id) => setBrewSessionPaused(id, true),
+  },
+  resume: {
+    mag: (s) => s.status === 'bezig' && s.paused,
+    waarom: 'alleen een gepauzeerde sessie kan verdergaan',
+    verb: 'niet verdergegaan',
+    naAck: (id) => setBrewSessionPaused(id, false),
+  },
+};
+
+export type SessieOpdrachtResultaat = {
+  id: number;
+  command: SessieOpdracht;
+  status: BrewSession['status'];
+  paused: boolean;
+  mac: string;
+  message_id: string;
+};
+
+function toestand(sessie: BrewSession): string {
+  return sessie.status === 'bezig' && sessie.paused ? 'bezig (gepauzeerd)' : sessie.status;
+}
+
+export async function stuurSessieOpdracht(
   id: number,
+  opdracht: SessieOpdracht,
   { timeoutMs = ACK_TIMEOUT_MS }: { timeoutMs?: number } = {},
-): Promise<{ id: number; status: 'bezig'; mac: string; message_id: string }> {
+): Promise<SessieOpdrachtResultaat> {
+  const regel = REGELS[opdracht];
   const sessie = getBrewSession(id);
   if (!sessie) throw new HttpFout(404, `brouwsessie ${id} niet gevonden`);
-  if (sessie.status !== 'gestart') {
-    throw new HttpFout(409, `brouwsessie ${id} heeft status ${sessie.status}; alleen een gestarte sessie kan beginnen`);
-  }
+  if (!regel.mag(sessie)) throw new HttpFout(409, `brouwsessie ${id} heeft status ${toestand(sessie)}; ${regel.waarom}`);
   const mac = sessie.mac;
   if (!mac) throw new HttpFout(409, `brouwsessie ${id} hoort bij geen installatie`);
 
   const toestel = getDevice(mac);
-  if (!toestel?.online) throw new HttpFout(503, `brouwsessie ${id} niet begonnen: installatie ${mac} is offline of onbekend`);
-  if (!toestel.commands.includes('start')) {
-    throw new HttpFout(503, `brouwsessie ${id} niet begonnen: installatie ${mac} kent de opdracht start niet`);
+  if (!toestel?.online) throw new HttpFout(503, `brouwsessie ${id} ${regel.verb}: installatie ${mac} is offline of onbekend`);
+  if (!toestel.commands.includes(opdracht)) {
+    throw new HttpFout(503, `brouwsessie ${id} ${regel.verb}: installatie ${mac} kent de opdracht ${opdracht} niet`);
   }
 
   let ack;
   try {
-    ack = await stuurOpdracht(mac, 'start', { session_id: id }, { qos: 1, timeoutMs });
+    ack = await stuurOpdracht(mac, opdracht, { session_id: id }, { qos: 1, timeoutMs });
   } catch (error) {
-    if (error instanceof GeenBrokerFout) throw new HttpFout(503, `brouwsessie ${id} niet begonnen: ${error.message}`);
-    if (error instanceof AckTimeoutFout) throw new HttpFout(504, `brouwsessie ${id} niet begonnen: ${error.message}`);
+    if (error instanceof GeenBrokerFout) throw new HttpFout(503, `brouwsessie ${id} ${regel.verb}: ${error.message}`);
+    if (error instanceof AckTimeoutFout) throw new HttpFout(504, `brouwsessie ${id} ${regel.verb}: ${error.message}`);
     throw error;
   }
-  if (!ack.ok) throw new HttpFout(502, `brouwsessie ${id} niet begonnen: installatie ${mac} weigerde: ${ack.fout}`);
+  if (!ack.ok) throw new HttpFout(502, `brouwsessie ${id} ${regel.verb}: installatie ${mac} weigerde: ${ack.fout}`);
 
-  setBrewSessionStatus(id, 'bezig');
-  return { id, status: 'bezig', mac, message_id: ack.message_id };
+  regel.naAck(id);
+  const na = getBrewSession(id)!;
+  return { id, command: opdracht, status: na.status, paused: na.paused, mac, message_id: ack.message_id };
+}
+
+// Een gestarte brouwsessie (recept gepusht) laten beginnen: na de ack van de installatie is ze 'bezig'.
+export async function runBrewSession(
+  id: number,
+  opties: { timeoutMs?: number } = {},
+): Promise<{ id: number; status: 'bezig'; mac: string; message_id: string }> {
+  const { mac, message_id } = await stuurSessieOpdracht(id, 'start', opties);
+  return { id, status: 'bezig', mac, message_id };
 }
