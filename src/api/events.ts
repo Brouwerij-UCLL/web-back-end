@@ -11,13 +11,22 @@ import { gebeurtenissen, type Gebeurtenissen } from '../events.ts';
 //   event: meting          data: {"mac", "sensor", "value", "unit", "at"}
 //   event: actuator.state  data: {"mac", "actuator", "state", "at"}
 //   event: fout            data: {"mac", "code", "message", "at"}
+//   event: brouw.melding   data: {"mac", "session_id", "nr", "naam", "at"}
 
 export const eventsRouter = Router();
 
 // Een commentaarregel om de zoveel tijd houdt de verbinding open langs proxy's.
 const HARTSLAG_MS = 25_000;
 
-const doorgestuurd = ['device.status', 'device.updated', 'device.removed', 'meting', 'actuator.state', 'fout'] as const satisfies (keyof Gebeurtenissen)[];
+const doorgestuurd = [
+  'device.status',
+  'device.updated',
+  'device.removed',
+  'meting',
+  'actuator.state',
+  'fout',
+  'brouw.melding',
+] as const satisfies (keyof Gebeurtenissen)[];
 
 function stuur(res: Response, event: string, data: unknown): void {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);

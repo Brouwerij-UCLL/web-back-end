@@ -166,10 +166,25 @@ const sessieVoorbeeld = {
   recipe_snapshot: geschaaldReceptVoorbeeld,
   report: null,
   mac: '3c0f02d73ff4',
+  last_message: { nr: '22', naam: 'Maischen stap 2', since: '2026-12-01 09:41:12', at: '2026-12-01 09:43:57' },
 };
+
+export const BrewMessage = z
+  .object({
+    nr: z.string().meta({ description: 'Nummer van de melding, zoals de ketel het stuurt' }),
+    naam: z.string().meta({ description: 'Tekst van de melding' }),
+    since: z.string().meta({ description: 'Sinds wanneer deze melding geldt ("JJJJ-MM-DD uu:mm:ss", UTC)' }),
+    at: z.string().meta({ description: 'Wanneer ze het laatst binnenkwam ("JJJJ-MM-DD uu:mm:ss", UTC)' }),
+  })
+  .meta({ description: 'Laatste melding van de ketel (brouwer/<mac>/brouw/melding)' });
 
 export const BrewSessionDetail = RecipeBrewSession.extend({
   paused: z.boolean().meta({ description: 'true als de installatie gepauzeerd is (de status blijft dan bezig)' }),
+  last_message: BrewMessage.nullable().meta({
+    description:
+      'Wat de ketel nu meldt (brouwer/<mac>/brouw/melding); alleen bij een sessie die gestart of bezig is, anders null. ' +
+      'Live volgen via /api/events (brouw.melding).',
+  }),
 }).meta({ example: sessieVoorbeeld });
 
 export const BrewSessionList = z.array(BrewSessionDetail).meta({

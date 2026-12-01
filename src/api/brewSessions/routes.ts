@@ -1,4 +1,5 @@
-import { getBrewSession, listBrewSessions } from '../../database/brewSessions/queries.ts';
+import { getBrewSession, listBrewSessions, type BrewSession as Sessie } from '../../database/brewSessions/queries.ts';
+import { getLaatsteMelding } from '../../mqtt/melding.ts';
 import { createRoutes, HttpFout } from '../openapi/route.ts';
 import { runBrewSession, stuurSessieOpdracht } from './run.ts';
 import {
@@ -15,6 +16,13 @@ import { startBrewSession } from './start.ts';
 
 export const brewSessions = createRoutes('/api/brew-sessions', 'brouwsessies');
 
+// Voegt de laatste melding van de ketel toe, alleen bij een sessie die nog loopt (gestart of bezig).
+function metMelding(sessie: Sessie) {
+  const loopt = (sessie.status === 'gestart' || sessie.status === 'bezig') && sessie.mac !== null;
+  const last_message = loopt ? (getLaatsteMelding(sessie.mac!) ?? null) : null;
+  return { ...sessie, recipe_snapshot: sessie.recipe_snapshot as Record<string, unknown>, last_message };
+}
+
 brewSessions.route({
   method: 'get',
   path: '/',
@@ -25,7 +33,7 @@ brewSessions.route({
   query: BrewSessionQuery,
   response: BrewSessionList,
   responseDescription: 'De sessies; een lege lijst als er geen zijn',
-  handler: ({ query }) => listBrewSessions(query),
+  handler: ({ query }) => listBrewSessions(query).map(metMelding),
 });
 
 brewSessions.route({
@@ -34,7 +42,8 @@ brewSessions.route({
   summary: 'Eén brouwsessie',
   description:
     'De sessie met het geschaalde recept zoals het gepusht werd (recipe_snapshot), haar status, of ze gepauzeerd is, ' +
-    'de installatie (mac) en na afloop het verslag van de ketel (report).',
+    'de installatie (mac), wat de ketel nu meldt (last_message, zolang de sessie loopt) en na afloop het verslag van ' +
+    'de ketel (report). Nieuwe meldingen live volgen via /api/events (brouw.melding).',
   params: BrewSessionParams,
   response: BrewSessionDetail,
   responseDescription: 'De brouwsessie',
@@ -42,7 +51,7 @@ brewSessions.route({
   handler: ({ params }) => {
     const sessie = getBrewSession(params.id);
     if (!sessie) throw new HttpFout(404, `brouwsessie ${params.id} niet gevonden`);
-    return sessie as typeof sessie & { recipe_snapshot: Record<string, unknown> };
+    return metMelding(sessie);
   },
 });
 
