@@ -1,4 +1,5 @@
 import { normaliseerMac, verwerkActuatorToestand, verwerkFout, verwerkInfo, verwerkMeting, verwerkStatus } from './devices.ts';
+import { verwerkMelding } from './melding.ts';
 import { verwerkAck } from './opdrachten.ts';
 import { BACKEND_STATUS_ID, parseTopic } from './topics.ts';
 import { verwerkVerslag } from './verslag.ts';
@@ -22,4 +23,5 @@ export function handleMessage(topic: string, payload: string): void {
   else if (hoofdtype === 'fout') verwerkFout(mac, payload);
   else if (hoofdtype === 'ack') verwerkAck(mac, payload);
   else if (hoofdtype === 'brouw' && naam === 'verslag') verwerkVerslag(mac, payload);
+  else if (hoofdtype === 'brouw' && naam === 'melding') verwerkMelding(mac, payload);
 }

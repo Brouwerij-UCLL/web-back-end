@@ -172,6 +172,8 @@ Pushen en beginnen zijn twee aparte stappen:
 
 Sessies opvragen: `GET /api/brew-sessions` (recentste eerst, met `?status=` en/of `?mac=`; bv. `?mac=3c0f02d73ff4&status=bezig` voor de sessie die nu op die installatie loopt) en `GET /api/brew-sessions/{id}`. Beide tonen het geschaalde recept, de status, `paused`, de installatie en na afloop het verslag van de ketel.
 
+Tijdens het brouwen stuurt de ketel constant op `brouwer/<mac>/brouw/melding` wat hij nu doet, als `{"nr": "22", "naam": "…"}` (`nr` mag ook een getal zijn). De back-end houdt per installatie alleen de **laatste** melding bij, in het geheugen. Zolang de sessie van die installatie `gestart` of `bezig` is, tonen beide GET’s ze als `last_message`: `{"nr", "naam", "since", "at"}`, met `since` = sinds wanneer deze melding geldt en `at` = wanneer ze het laatst binnenkwam (UTC). Anders is `last_message` `null`. Een **nieuwe** melding (ander `nr` of andere `naam`) gaat live naar `/api/events` als `brouw.melding`; dezelfde melding opnieuw werkt alleen `at` bij. De melding verandert niets aan de status of `paused` van de sessie.
+
 ### Status van de back-end
 
 De back-end volgt dezelfde verbindingsregels als de toestellen. Na het verbinden publiceert hij `brouwer/server/status` = `online` (retained, QoS 1); als last will staat daar `offline`. Bij een gewone stop (Ctrl+C, `systemctl stop/restart`) stuurt hij eerst zelf `offline`. Ketel en kast kunnen op dit topic abonneren om te weten of de back-end er is. Keepalive 30 s, client-id `brouwer-server-<willekeurig>`.
@@ -185,6 +187,7 @@ Elk toestel gebruikt zijn MAC-adres als id: 12 hexadecimale tekens in kleine let
 - Een leeg retained bericht op `brouwer/<mac>/info` haalt een toestel definitief weg.
 - Metingen komen binnen op `brouwer/<mac>/sensor/<naam>` (een getal met een punt, bv. `66.8`) en de toestand van een actuator op `brouwer/<mac>/actuator/<naam>/state` (bv. `on`, `off` of `40`). De back-end houdt per sensor en actuator alleen de laatste waarde bij (tabel `device_readings`); het toestel toont die als `value`/`state` met `updated_at`. De historiek per brouwsessie volgt nog (SCRUM-79).
 - Foutmeldingen van een toestel komen op `brouwer/<mac>/fout`, als JSON `{"code", "message"}` of als platte tekst. Ze worden gelogd en live doorgestuurd, niet bewaard.
+- Tijdens het brouwen meldt de ketel op `brouwer/<mac>/brouw/melding` wat hij nu doet (`{"nr", "naam"}`). Alleen de laatste melding wordt bijgehouden (in het geheugen) en een nieuwe live doorgestuurd; zie *Brouwsessie laten beginnen*. Een leeg bericht wist ze.
 - Ongeldige berichten (geen MAC-adres, geen JSON, geen `type`, een meting die geen getal is) worden gelogd en genegeerd.
 
 ### Live updates (Server-Sent Events)
@@ -200,6 +203,7 @@ Elk toestel gebruikt zijn MAC-adres als id: 12 hexadecimale tekens in kleine let
 | `meting` | `{"mac", "sensor", "value", "unit", "at"}` |
 | `actuator.state` | `{"mac", "actuator", "state", "at"}` |
 | `fout` | `{"mac", "code", "message", "at"}` |
+| `brouw.melding` | `{"mac", "session_id", "nr", "naam", "at"}`: alleen als de melding verandert; `session_id` is de sessie die op die installatie loopt (of `null`) |
 
 Valt de verbinding weg, dan verbindt de browser na 3 s vanzelf opnieuw en krijgt hij een nieuwe snapshot. In Angular:
 
