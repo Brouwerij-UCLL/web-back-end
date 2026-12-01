@@ -61,25 +61,30 @@ beforeEach(() => {
   });
 });
 
-async function start(body: unknown) {
-  const res = await fetch(baseUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+// Pusht een recept; zonder mac in de body gaat het naar de nep-ketel.
+async function start(body: Record<string, unknown>) {
+  const res = await fetch(baseUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ mac: KETEL, ...body }),
+  });
   return { status: res.status, body: await res.json() };
 }
 
 const aantalSessies = () => (db.prepare('SELECT count(*) AS n FROM brew_sessions').get() as { n: number }).n;
 
-// Controleert dat een geweigerde start niets verstuurt en geen sessie aanmaakt.
-async function geweigerd(body: unknown, status: number, melding: RegExp) {
+// Controleert dat een geweigerde push niets verstuurt en geen sessie aanmaakt.
+async function geweigerd(body: Record<string, unknown>, status: number, melding: RegExp) {
   const voor = aantalSessies();
   const antwoord = await start(body);
   assert.equal(antwoord.status, status);
   assert.deepEqual(Object.keys(antwoord.body), ['fout']);
   assert.match(antwoord.body.fout, melding);
-  assert.equal(verstuurd.length, 0, 'er is niets naar de toestellen gestuurd');
+  assert.equal(verstuurd.length, 0, 'er is niets naar de installatie gestuurd');
   assert.equal(aantalSessies(), voor, 'er is geen sessie aangemaakt');
 }
 
-describe('AC0: sessie starten met een recept en een volume', () => {
+describe('AC0: sessie aanmaken en het recept pushen naar een installatie', () => {
   // Limburgs Witje (recept 3): basisvolume 20 l, met mout, hop, extra's en water. Op 25 l is de factor 1,25.
   const recept = () => getRecept(3)!;
 
@@ -106,15 +111,15 @@ describe('AC0: sessie starten met een recept en een volume', () => {
     assert.deepEqual(geschaald.fermentation_schedule, origineel.fermentation_schedule);
   });
 
-  test('bewaart een kopie van het geschaalde recept bij de sessie, die niet meer verandert met het recept', async () => {
+  test('bewaart een kopie van het geschaalde recept en de mac bij de sessie', async () => {
     const { body } = await start({ recipe_id: 3, volume_l: 25 });
 
     const rij = db
-      .prepare('SELECT recipe_id, volume_l, scale_factor, recipe_snapshot, status FROM brew_sessions WHERE id = ?')
-      .get(body.id) as { recipe_id: number; volume_l: number; scale_factor: number; recipe_snapshot: string; status: string };
+      .prepare('SELECT recipe_id, volume_l, scale_factor, recipe_snapshot, status, mac FROM brew_sessions WHERE id = ?')
+      .get(body.id) as { recipe_id: number; volume_l: number; scale_factor: number; recipe_snapshot: string; status: string; mac: string };
     assert.deepEqual(
       { ...rij, recipe_snapshot: JSON.parse(rij.recipe_snapshot) },
-      { recipe_id: 3, volume_l: 25, scale_factor: 1.25, recipe_snapshot: body.recipe_snapshot, status: 'gestart' },
+      { recipe_id: 3, volume_l: 25, scale_factor: 1.25, recipe_snapshot: body.recipe_snapshot, status: 'gestart', mac: KETEL },
     );
 
     db.prepare('UPDATE recipe_ingredients SET amount_g = 1 WHERE recipe_id = 3').run();
@@ -122,31 +127,27 @@ describe('AC0: sessie starten met een recept en een volume', () => {
     assert.deepEqual(JSON.parse(bewaard.recipe_snapshot), body.recipe_snapshot, 'een latere wijziging van het recept verandert de sessie niet');
   });
 
-  test('stuurt de brouwdag naar de ketel en het vergistingsschema naar de kast, op cmd/recept met QoS 2', async () => {
+  test('stuurt het volledige geschaalde recept met de session_id naar die ene mac, op cmd/recept met QoS 2', async () => {
     const { body } = await start({ recipe_id: 1, volume_l: 30 });
 
-    assert.equal(verstuurd.length, 2);
-    const naar = (mac: string) => verstuurd.find((b) => b.mac === mac)!;
-    for (const mac of [KETEL, KAST]) {
-      assert.equal(naar(mac).topic, `brouwer/${mac}/cmd/recept`);
-      assert.equal(naar(mac).qos, 2);
-      assert.equal(naar(mac).payload.data.session_id, body.id);
-      assert.equal(naar(mac).payload.data.volume_l, 30);
-    }
-    const geschaald = body.recipe_snapshot;
-    const ketel = naar(KETEL).payload.data;
-    for (const veld of ['water', 'ingredients', 'hops', 'extras', 'mash_schedule', 'boil_time']) {
-      assert.deepEqual(ketel[veld], geschaald[veld], `de ketel krijgt ${veld}`);
-    }
-    assert.equal('fermentation_schedule' in ketel, false, 'de ketel krijgt de vergisting niet');
-    const kast = naar(KAST).payload.data;
-    assert.deepEqual(kast.fermentation_schedule, geschaald.fermentation_schedule);
-    for (const veld of ['water', 'ingredients', 'hops', 'extras', 'mash_schedule', 'boil_time']) {
-      assert.equal(veld in kast, false, `de kast krijgt ${veld} niet`);
+    assert.equal(verstuurd.length, 1);
+    const [bericht] = verstuurd;
+    assert.equal(bericht!.topic, `brouwer/${KETEL}/cmd/recept`);
+    assert.equal(bericht!.qos, 2);
+    assert.deepEqual(bericht!.payload.data, { session_id: body.id, ...body.recipe_snapshot });
+    for (const veld of ['water', 'ingredients', 'hops', 'extras', 'mash_schedule', 'boil_time', 'fermentation_schedule']) {
+      assert.ok(veld in bericht!.payload.data, `de installatie krijgt ${veld}`);
     }
   });
 
-  test('antwoordt met 201 en de sessie zodra beide toestellen een ack met ok sturen', async () => {
+  test('de mac in de body bepaalt de installatie, ook in hoofdletters', async () => {
+    const { status, body } = await start({ recipe_id: 1, volume_l: 25, mac: KAST.toUpperCase() });
+    assert.equal(status, 201);
+    assert.equal(body.mac, KAST);
+    assert.equal(verstuurd[0]!.topic, `brouwer/${KAST}/cmd/recept`);
+  });
+
+  test('antwoordt met 201 en de sessie zodra de installatie een ack met ok stuurt', async () => {
     const { status, body } = await start({ recipe_id: 1, volume_l: 30 });
 
     assert.equal(status, 201);
@@ -154,14 +155,12 @@ describe('AC0: sessie starten met een recept en een volume', () => {
     assert.equal(body.recipe_id, 1);
     assert.equal(body.volume_l, 30);
     assert.equal(body.ended_at, null);
-    assert.deepEqual(body.devices, {
-      ketel: { mac: KETEL, message_id: verstuurd.find((b) => b.mac === KETEL)!.payload.message_id },
-      kast: { mac: KAST, message_id: verstuurd.find((b) => b.mac === KAST)!.payload.message_id },
-    });
+    assert.equal(body.mac, KETEL);
+    assert.equal(body.message_id, verstuurd[0]!.payload.message_id);
   });
 });
 
-describe('AC1: ongeldig volume', () => {
+describe('AC1: ongeldig volume of mac', () => {
   const gevallen: [string, unknown][] = [
     ['volume 0', 0],
     ['een negatief volume', -5],
@@ -179,61 +178,53 @@ describe('AC1: ongeldig volume', () => {
     const { status } = await start({ recipe_id: 1, volume_l: config.maxVolumeLiter });
     assert.notEqual(status, 400);
   });
+
+  test('geen of een ongeldige mac geeft 400, en er wordt niets verstuurd', async () => {
+    await geweigerd({ recipe_id: 1, volume_l: 25, mac: undefined }, 400, /mac/);
+    await geweigerd({ recipe_id: 1, volume_l: 25, mac: 'a4:cf:12' }, 400, /mac/);
+  });
 });
 
-describe('AC2: ketel of kast offline of onbekend', () => {
-  test('een kast die offline is, geeft 503 met de reden, en er wordt niets verstuurd', async () => {
-    meldAan(KAST, 'kast', false);
-    await geweigerd({ recipe_id: 1, volume_l: 25 }, 503, new RegExp(`kast ${KAST} is offline`));
+describe('AC2: installatie onbekend, offline of zonder recept', () => {
+  test('een onbekende mac geeft 404, en er wordt niets verstuurd', async () => {
+    await geweigerd({ recipe_id: 1, volume_l: 25, mac: 'ffffffffffff' }, 404, /installatie ffffffffffff niet gevonden/);
   });
 
-  test('een ketel die offline is, geeft 503 met de reden, en er wordt niets verstuurd', async () => {
+  test('een installatie die offline is, geeft 503 met de reden, en er wordt niets verstuurd', async () => {
     meldAan(KETEL, 'ketel', false);
-    await geweigerd({ recipe_id: 1, volume_l: 25 }, 503, new RegExp(`ketel ${KETEL} is offline`));
+    await geweigerd({ recipe_id: 1, volume_l: 25 }, 503, new RegExp(`installatie ${KETEL} is offline`));
   });
 
-  test('een toestel dat de opdracht recept niet kent, geeft 503, en er wordt niets verstuurd', async () => {
+  test('een installatie die de opdracht recept niet kent, geeft 503, en er wordt niets verstuurd', async () => {
     meldAan(KETEL, 'ketel', true, ['setpoint']);
-    await geweigerd({ recipe_id: 1, volume_l: 25 }, 503, /ketel .* kent de opdracht recept niet/);
-  });
-
-  test('zonder ketel of kast met dat type geeft 503, en er wordt niets verstuurd', async () => {
-    db.prepare("UPDATE devices SET type = 'iets anders' WHERE mac IN (?, ?)").run(KETEL, KAST);
-    try {
-      await geweigerd({ recipe_id: 1, volume_l: 25 }, 503, /geen ketel gevonden.*geen kast gevonden/);
-    } finally {
-      db.prepare("UPDATE devices SET type = CASE mac WHEN ? THEN 'ketel' ELSE 'kast' END WHERE mac IN (?, ?)").run(KETEL, KETEL, KAST);
-    }
+    await geweigerd({ recipe_id: 1, volume_l: 25 }, 503, /kent de opdracht recept niet/);
   });
 });
 
-describe('AC3: toestel bevestigt niet of meldt een fout', () => {
+describe('AC3: installatie bevestigt niet of meldt een fout', () => {
   const sessie = (id: number) =>
     db.prepare('SELECT status, ended_at FROM brew_sessions WHERE id = ?').get(id) as { status: string; ended_at: string | null };
   const laatsteSessie = () => (db.prepare('SELECT max(id) AS id FROM brew_sessions').get() as { id: number }).id;
 
-  for (const toestel of ['ketel', 'kast'] as const) {
-    test(`een ack met ok=false van de ${toestel} geeft 502 met de reden, en de sessie krijgt status mislukt`, async () => {
-      const mac = toestel === 'ketel' ? KETEL : KAST;
-      antwoord = (m, message_id) => (m === mac ? { message_id, ok: false, fout: 'geheugen vol' } : { message_id, ok: true });
+  test('een ack met ok=false geeft 502 met de reden, en de sessie krijgt status mislukt', async () => {
+    antwoord = (_mac, message_id) => ({ message_id, ok: false, fout: 'geheugen vol' });
 
-      const { status, body } = await start({ recipe_id: 1, volume_l: 25 });
+    const { status, body } = await start({ recipe_id: 1, volume_l: 25 });
 
-      assert.equal(status, 502);
-      assert.match(body.fout, new RegExp(`${toestel} ${mac} kon het recept niet laden: geheugen vol`));
-      assert.equal(sessie(laatsteSessie()).status, 'mislukt');
-      assert.ok(sessie(laatsteSessie()).ended_at, 'de sessie heeft een eindtijd');
-    });
-  }
+    assert.equal(status, 502);
+    assert.match(body.fout, new RegExp(`installatie ${KETEL} kon het recept niet laden: geheugen vol`));
+    assert.equal(sessie(laatsteSessie()).status, 'mislukt');
+    assert.ok(sessie(laatsteSessie()).ended_at, 'de sessie heeft een eindtijd');
+  });
 
   test('geen ack binnen de wachttijd geeft 504 met de reden, en de sessie krijgt status mislukt', async () => {
-    // Zelfde start als de route, maar met 50 ms wachttijd in plaats van 10 s; de kast antwoordt niet.
-    antwoord = (mac, message_id) => (mac === KAST ? null : { message_id, ok: true });
+    // Zelfde push als de route, maar met 50 ms wachttijd in plaats van 10 s.
+    antwoord = () => null;
 
-    await assert.rejects(startBrewSession({ recipe_id: 1, volume_l: 25 }, { timeoutMs: 50 }), (fout: unknown) => {
+    await assert.rejects(startBrewSession({ recipe_id: 1, volume_l: 25, mac: KETEL }, { timeoutMs: 50 }), (fout: unknown) => {
       assert.ok(fout instanceof HttpFout);
       assert.equal(fout.status, 504);
-      assert.match(fout.message, new RegExp(`kast: geen bevestiging van toestel ${KAST}`));
+      assert.match(fout.message, new RegExp(`geen bevestiging van toestel ${KETEL}`));
       return true;
     });
     assert.equal(sessie(laatsteSessie()).status, 'mislukt');
@@ -244,21 +235,26 @@ describe('AC3: toestel bevestigt niet of meldt een fout', () => {
   });
 
   test('na een mislukte sessie kan een nieuwe sessie starten', async () => {
-    antwoord = (mac, message_id) => (mac === KETEL ? { message_id, ok: false, fout: 'bezig' } : { message_id, ok: true });
+    antwoord = (_mac, message_id) => ({ message_id, ok: false, fout: 'bezig' });
     assert.equal((await start({ recipe_id: 1, volume_l: 25 })).status, 502);
     antwoord = (_mac, message_id) => ({ message_id, ok: true });
     assert.equal((await start({ recipe_id: 1, volume_l: 25 })).status, 201);
   });
 });
 
-describe('AC4: er loopt al een sessie', () => {
+describe('AC4: er loopt al een sessie op de installatie', () => {
   for (const status of ['gestart', 'bezig'] as const) {
-    test(`een sessie met status ${status} geeft 409, en er wordt niets verstuurd`, async () => {
-      const lopend = createBrewSession({ recipe_id: 1, volume_l: 20, scale_factor: 1, recipe_snapshot: {} });
+    test(`een sessie met status ${status} op dezelfde mac geeft 409, en er wordt niets verstuurd`, async () => {
+      const lopend = createBrewSession({ recipe_id: 1, volume_l: 20, scale_factor: 1, recipe_snapshot: {}, mac: KETEL });
       setBrewSessionStatus(lopend.id, status);
-      await geweigerd({ recipe_id: 1, volume_l: 25 }, 409, new RegExp(`brouwsessie ${lopend.id} loopt nog`));
+      await geweigerd({ recipe_id: 1, volume_l: 25 }, 409, new RegExp(`brouwsessie ${lopend.id} loopt nog op installatie ${KETEL}`));
     });
   }
+
+  test('een lopende sessie op een andere installatie houdt deze niet tegen', async () => {
+    createBrewSession({ recipe_id: 1, volume_l: 20, scale_factor: 1, recipe_snapshot: {}, mac: KAST });
+    assert.equal((await start({ recipe_id: 1, volume_l: 25 })).status, 201);
+  });
 });
 
 describe('andere fouten', () => {
