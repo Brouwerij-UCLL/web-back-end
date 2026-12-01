@@ -19,7 +19,7 @@ export const ScaledRecipeResponse = z
       name: z.string(),
       beer_style: z.string().nullable(),
       description: z.string().nullable(),
-      recept_volume: z.number(),
+      base_volume_l: z.number(),
     }),
     target_volume_l: z.number(),
     scale_factor: z.number(),

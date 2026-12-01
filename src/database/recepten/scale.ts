@@ -52,7 +52,7 @@ export function scaleRecipe(recipe: Recipe, targetVolumeL: number) {
       name: recipe.name,
       beer_style: recipe.beer_style,
       description: recipe.description,
-      recept_volume: recipe.base_volume_l,
+      base_volume_l: recipe.base_volume_l,
       created_at: recipe.created_at,
       updated_at: recipe.updated_at,
     },
