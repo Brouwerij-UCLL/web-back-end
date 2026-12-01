@@ -1,4 +1,4 @@
--- Migration 011: Brouwsessies
+-- Migration 012: Brouwsessies
 -- Een brouwsessie start een recept op een gekozen volume. De sessie bewaart een kopie van het
 -- geschaalde recept (recipe_snapshot), zodat ze ongewijzigd blijft als het recept later verandert.
 -- Statussen: gestart (recept naar ketel en kast gestuurd), bezig, klaar, mislukt.

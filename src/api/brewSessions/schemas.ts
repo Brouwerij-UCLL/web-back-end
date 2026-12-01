@@ -36,6 +36,7 @@ const geschaaldReceptVoorbeeld = {
   hops: [{ id: 1, hop_id: 1, name: 'Citra', alpha_acid_percentage: 12, type: 1, origin: 'USA', amount_g: 25, boil_time_min: 60 }],
   extras: [],
   mash_schedule: { steps: [{ step_nr: 1, temperature_c: 65, duration_min: 60 }] },
+  boil_time: { temperature: 100, duration: 60 },
   fermentation_schedule: { steps: [{ step_nr: 1, temperature_c: 20, duration_days: 10 }] },
 };
 

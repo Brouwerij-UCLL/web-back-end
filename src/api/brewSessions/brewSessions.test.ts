@@ -102,6 +102,7 @@ describe('AC0: sessie starten met een recept en een volume', () => {
     });
     // Temperaturen en tijden blijven gelijk.
     assert.deepEqual(geschaald.mash_schedule, origineel.mash_schedule);
+    assert.deepEqual(geschaald.boil_time, origineel.boil_time);
     assert.deepEqual(geschaald.fermentation_schedule, origineel.fermentation_schedule);
   });
 
@@ -134,13 +135,13 @@ describe('AC0: sessie starten met een recept en een volume', () => {
     }
     const geschaald = body.recipe_snapshot;
     const ketel = naar(KETEL).payload.data;
-    for (const veld of ['water', 'ingredients', 'hops', 'extras', 'mash_schedule']) {
+    for (const veld of ['water', 'ingredients', 'hops', 'extras', 'mash_schedule', 'boil_time']) {
       assert.deepEqual(ketel[veld], geschaald[veld], `de ketel krijgt ${veld}`);
     }
     assert.equal('fermentation_schedule' in ketel, false, 'de ketel krijgt de vergisting niet');
     const kast = naar(KAST).payload.data;
     assert.deepEqual(kast.fermentation_schedule, geschaald.fermentation_schedule);
-    for (const veld of ['water', 'ingredients', 'hops', 'extras', 'mash_schedule']) {
+    for (const veld of ['water', 'ingredients', 'hops', 'extras', 'mash_schedule', 'boil_time']) {
       assert.equal(veld in kast, false, `de kast krijgt ${veld} niet`);
     }
   });

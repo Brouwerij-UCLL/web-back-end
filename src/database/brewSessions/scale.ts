@@ -1,7 +1,7 @@
 import type { Recipe } from '../recepten/queries.ts';
 
 // Schaalt een recept naar het gevraagde volume: elke hoeveelheid (mout, hop, extra's, water) maal
-// volume_l / base_volume_l. Temperaturen, tijden en stappen blijven gelijk.
+// volume_l / base_volume_l. Temperaturen, tijden en stappen (ook de kookstap) blijven gelijk.
 
 export type ScaledRecipe = Omit<Recipe, 'id' | 'description' | 'created_at' | 'updated_at'> & {
   recipe_id: number;
@@ -35,6 +35,7 @@ export function scaleRecipe(recept: Recipe, volume_l: number): ScaledRecipe {
     hops: recept.hops.map((hop) => ({ ...hop, amount_g: afronden(hop.amount_g * factor, 1) })),
     extras: recept.extras.map((extra) => ({ ...extra, amount: schaalExtra(extra.amount, extra.unit, factor) })),
     mash_schedule: recept.mash_schedule,
+    boil_time: recept.boil_time,
     fermentation_schedule: recept.fermentation_schedule,
   };
 }

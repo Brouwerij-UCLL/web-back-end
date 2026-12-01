@@ -12,10 +12,10 @@ export type StartedBrewSession = BrewSession<ScaledRecipe> & {
   devices: { ketel: { mac: string; message_id: string }; kast: { mac: string; message_id: string } };
 };
 
-// Wat elk toestel krijgt: de ketel alles tot en met koken, de kast het vergistingsschema.
+// Wat elk toestel krijgt: de ketel alles tot en met koken (ook de kookstap), de kast het vergistingsschema.
 function voorKetel(sessieId: number, recept: ScaledRecipe) {
-  const { recipe_id, name, volume_l, scale_factor, water, ingredients, hops, extras, mash_schedule } = recept;
-  return { session_id: sessieId, recipe_id, name, volume_l, scale_factor, water, ingredients, hops, extras, mash_schedule };
+  const { recipe_id, name, volume_l, scale_factor, water, ingredients, hops, extras, mash_schedule, boil_time } = recept;
+  return { session_id: sessieId, recipe_id, name, volume_l, scale_factor, water, ingredients, hops, extras, mash_schedule, boil_time };
 }
 
 function voorKast(sessieId: number, recept: ScaledRecipe) {
