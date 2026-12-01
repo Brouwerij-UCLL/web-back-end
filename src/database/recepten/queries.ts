@@ -63,6 +63,8 @@ export type Recipe = RecipeSummary & {
   fermentation_schedule: { steps: FermentationStep[] };
 };
 
+export const RECEPTEN_PER_PAGINA = 8;
+
 // Alle recepten voor de lijstweergave, alfabetisch op naam.
 // Alle recepten op naam: 'asc' = A tot Z (standaard), 'desc' = Z tot A.
 export function getRecepten(orderBy: 'asc' | 'desc' = 'asc'): RecipeSummary[] {
@@ -73,6 +75,16 @@ export function getRecepten(orderBy: 'asc' | 'desc' = 'asc'): RecipeSummary[] {
       FROM recipes
       ORDER BY name COLLATE NOCASE ${richting}`)
     .all() as RecipeSummary[];
+}
+
+export function getReceptenPagina(page: number = 1): RecipeSummary[] {
+  return db
+    .prepare(`
+      SELECT recipe_id AS id, name, beer_style, description, base_volume_l
+      FROM recipes
+      ORDER BY name COLLATE NOCASE ASC
+      LIMIT ? OFFSET ?`)
+    .all(RECEPTEN_PER_PAGINA, (page - 1) * RECEPTEN_PER_PAGINA) as RecipeSummary[];
 }
 
 export function getRecept(id: number): Recipe | undefined {

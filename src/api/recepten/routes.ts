@@ -1,5 +1,5 @@
 import { config } from '../../config.ts';
-import { getRecept, getRecepten, getReceptIngredients } from '../../database/recepten/queries.ts';
+import { getRecept, getRecepten, getReceptenPagina, getReceptIngredients } from '../../database/recepten/queries.ts';
 import {
   maakRecept,
   ontbrekendeIds,
@@ -32,6 +32,7 @@ import {
   MashSchedule,
   MashScheduleInput,
   Recipe,
+  RecipePageParams,
   RecipeBoilTime,
   RecipeExtraList,
   RecipeIngredient,
@@ -59,6 +60,17 @@ recepten.route({
   response: RecipeList,
   responseDescription: 'De recepten',
   handler: ({ query }) => getRecepten(query.orderBy),
+});
+
+recepten.route({
+  method: 'get',
+  path: '/page/:page',
+  summary: 'Receptenpagina opvragen',
+  description: 'Geeft maximaal 8 recepten alfabetisch op naam. Geef het paginanummer mee in het URL-pad; paginanummers beginnen bij 1.',
+  params: RecipePageParams,
+  response: RecipeList,
+  responseDescription: 'De gevraagde pagina met maximaal 8 recepten',
+  handler: ({ params }) => getReceptenPagina(params.page),
 });
 
 recepten.route({
