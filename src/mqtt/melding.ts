@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { getRunningBrewSession } from '../database/brewSessions/queries.ts';
+import { getRunningBrewSession, setBrewSessionStatus } from '../database/brewSessions/queries.ts';
 import { gebeurtenissen } from '../events.ts';
 
 // brouwer/<mac>/brouw/melding: tijdens het brouwen meldt de ketel steeds wat hij nu doet, als {"nr", "naam"},
@@ -7,6 +7,12 @@ import { gebeurtenissen } from '../events.ts';
 // in het geheugen: de ketel stuurt ze constant, dus na een herstart is ze er na de volgende melding weer.
 // Een nieuwe melding (ander nr of andere naam) gaat live naar /api/events als brouw.melding; dezelfde melding
 // opnieuw werkt alleen het tijdstip bij. Een leeg bericht wist de melding.
+//
+// Een melding met naam "stop" (hoofdletters en spaties niet meegerekend) stopt ook de sessie: de sessie die op die
+// installatie bezig is, wordt mislukt (met eindtijd). Alleen bij een nieuwe stop-melding, en alleen een sessie die
+// bezig is: een net gepushte sessie (gestart) blijft staan, ook als de ketel nog "stop" meldt van de vorige keer.
+
+const isStop = (naam: string) => naam.trim().toLowerCase() === 'stop';
 
 export const BrouwMelding = z.looseObject({
   nr: z.union([z.string().trim().min(1), z.number()]).transform(String),
@@ -59,6 +65,10 @@ export function verwerkMelding(mac: string, payload: string): LaatsteMelding | u
   if (nieuw) {
     const sessie = getRunningBrewSession(mac);
     gebeurtenissen.emit('brouw.melding', { mac, session_id: sessie?.id ?? null, nr, naam, at: tijd });
+    if (sessie && sessie.status === 'bezig' && isStop(naam)) {
+      setBrewSessionStatus(sessie.id, 'mislukt');
+      console.log(`[MELDING] ${mac}: stop gemeld; brouwsessie ${sessie.id} is gestopt (mislukt)`);
+    }
   }
   return melding;
 }
