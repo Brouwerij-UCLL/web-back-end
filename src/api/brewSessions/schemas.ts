@@ -74,3 +74,67 @@ export const BrewSession = z
       devices: { ketel: toestelVoorbeeld('a4cf12b3c8e0', 'b41d07aa'), kast: toestelVoorbeeld('a4cf12b3c8e1', '9c02e5f1') },
     },
   });
+
+// ----- Historiek van een recept: GET /api/recipes/{id}/brew-sessions -----
+
+const verslagVoorbeeld = {
+  recept: 'Boheems Goud',
+  modus: 'automatisch',
+  afgebroken: false,
+  duur_s: 629,
+  pauzes: 2,
+  sensorfouten: 0,
+  stappen: [
+    { stap: 1, plan_temp: 65, plan_min: 60, temp: 64.8, min: 60, duur_s: 3612, sg: 1.052, ph: 5.4 },
+    { stap: 2, plan_temp: 78, plan_min: 5, temp: 78, min: 5, duur_s: 305 },
+  ],
+  spoelen_s: 65,
+};
+
+export const RecipeBrewSession = z
+  .object({
+    id: z.number().int(),
+    recipe_id: z.number().int().nullable(),
+    volume_l: z.number().nullable().meta({ description: 'Gebrouwen volume in liter; null als de sessie niet via de API gestart werd' }),
+    scale_factor: z.number().nullable().meta({ description: 'volume_l / base_volume_l; null als het volume onbekend is' }),
+    status: z.enum(BREW_SESSION_STATUSES),
+    started_at: z.string().meta({ description: 'Tijdstip in het formaat "JJJJ-MM-DD uu:mm:ss"' }),
+    ended_at: z.string().nullable(),
+    recipe_snapshot: z
+      .record(z.string(), z.unknown())
+      .meta({ description: 'Het recept zoals het gepland was: geschaald bij een gestarte sessie, anders het recept op het moment van het verslag' }),
+    report: z
+      .record(z.string(), z.unknown())
+      .nullable()
+      .meta({ description: 'Het verslag van de ketel (brouwer/<mac>/brouw/verslag): wat er effectief gebeurde; null zolang er geen is' }),
+  })
+  .meta({
+    example: {
+      id: 12,
+      recipe_id: 8,
+      volume_l: 25,
+      scale_factor: 1.25,
+      status: 'klaar',
+      started_at: '2026-12-01 09:00:00',
+      ended_at: '2026-12-01 13:10:00',
+      recipe_snapshot: { recipe_id: 8, name: 'Boheems Goud', base_volume_l: 20, volume_l: 25, scale_factor: 1.25 },
+      report: verslagVoorbeeld,
+    },
+  });
+
+export const RecipeBrewSessionList = z.array(RecipeBrewSession).meta({
+  description: 'Hoogstens de 5 recentste sessies van het recept, recentste eerst',
+  example: [
+    {
+      id: 12,
+      recipe_id: 8,
+      volume_l: 25,
+      scale_factor: 1.25,
+      status: 'klaar',
+      started_at: '2026-12-01 09:00:00',
+      ended_at: '2026-12-01 13:10:00',
+      recipe_snapshot: { recipe_id: 8, name: 'Boheems Goud', base_volume_l: 20, volume_l: 25, scale_factor: 1.25 },
+      report: verslagVoorbeeld,
+    },
+  ],
+});

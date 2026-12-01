@@ -8,7 +8,10 @@ import { HttpFout } from '../openapi/route.ts';
 // Een brouwsessie starten: recept schalen, sessie bewaren, de ketel de brouwdag en de kast de vergisting
 // sturen (cmd/recept, QoS 2) en wachten tot beide bevestigen. Lukt dat niet, dan is de sessie mislukt.
 
+// Een gestarte sessie heeft altijd een volume en een schaalfactor.
 export type StartedBrewSession = BrewSession<ScaledRecipe> & {
+  volume_l: number;
+  scale_factor: number;
   devices: { ketel: { mac: string; message_id: string }; kast: { mac: string; message_id: string } };
 };
 
@@ -77,7 +80,7 @@ export async function startBrewSession(
 
   const ack = (uitkomst: PromiseSettledResult<AckResultaat>) => (uitkomst as PromiseFulfilledResult<AckResultaat>).value.message_id;
   return {
-    ...(sessie as BrewSession<ScaledRecipe>),
+    ...(sessie as BrewSession<ScaledRecipe> & { volume_l: number; scale_factor: number }),
     devices: { ketel: { mac: ketel.mac, message_id: ack(ketelAck) }, kast: { mac: kast.mac, message_id: ack(kastAck) } },
   };
 }

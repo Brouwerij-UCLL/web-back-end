@@ -22,6 +22,8 @@ import {
   updateFermentable,
   type FermentableResult,
 } from '../../database/recepten/fermentables.ts';
+import { BREW_SESSION_HISTORY, getBrewSessionsForRecipe } from '../../database/brewSessions/queries.ts';
+import { RecipeBrewSessionList } from '../brewSessions/schemas.ts';
 import { createRoutes, HttpFout } from '../openapi/route.ts';
 import {
   FermentableInput,
@@ -455,5 +457,22 @@ recepten.route({
     const kooktijd = getRecipeBoilTime(params.id);
     if (!kooktijd) throw new HttpFout(404, `kookstap voor recept ${params.id} niet gevonden`);
     return kooktijd;
+  },
+});
+
+recepten.route({
+  method: 'get',
+  path: '/:id/brew-sessions',
+  summary: 'Historiek van een recept: de laatste brouwsessies',
+  description:
+    `De ${BREW_SESSION_HISTORY} recentste brouwsessies van het recept, recentste eerst. Elke sessie toont het recept zoals het ` +
+    'gepland was (recipe_snapshot) en het verslag van de ketel (report). Oudere sessies worden niet bewaard.',
+  params: ReceptIdParams,
+  response: RecipeBrewSessionList,
+  responseDescription: 'De sessies; een lege lijst als er met dit recept nog niet gebrouwen werd',
+  errors: { 404: nietGevonden },
+  handler: ({ params }) => {
+    if (!receptBestaat(params.id)) throw new HttpFout(404, `recept ${params.id} niet gevonden`);
+    return getBrewSessionsForRecipe(params.id);
   },
 });
