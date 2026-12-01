@@ -32,8 +32,9 @@ async function vraag(method: string, pad: string, body?: unknown) {
 
 const testRecept = {
   name: 'Testbrouwsel',
-  recept_volume: 20,
+  base_volume_l: 20,
   water: { mash_water_l: 20, sparge_water_l: 5 },
+  boil_time: { temperature: 100, duration: 75 },
   ingredients: [{ ingredient_id: 1, amount_g: 4000 }],
   hops: [{ hop_id: 3, amount_g: 40, boil_time_min: 60 }],
   extras: [{ extra_ingredient_id: 2, amount: 200, add_moment: 'koken', boil_time_min: 15 }],
@@ -41,8 +42,8 @@ const testRecept = {
   fermentation_schedule: { steps: [{ temperature_c: 20, duration_days: 10 }] },
 };
 
-async function maakTestRecept() {
-  const { status, body } = await vraag('POST', receptenPad, testRecept);
+async function maakTestRecept(base_volume_l = testRecept.base_volume_l) {
+  const { status, body } = await vraag('POST', receptenPad, { ...testRecept, base_volume_l });
   assert.equal(status, 201, JSON.stringify(body));
   return body;
 }
@@ -65,8 +66,8 @@ test('AC0: POST geeft 201 en de opgeslagen sessie met schaalfactor en hoeveelhed
 });
 
 test('AC1: alle hoeveelheden schalen mee en tijden en temperaturen blijven gelijk', async () => {
-  const recept = await maakTestRecept();
-  const { status, body } = await startSessie(recept.id, 10);
+  const recept = await maakTestRecept(24);
+  const { status, body } = await startSessie(recept.id, 12);
 
   assert.equal(status, 201);
   assert.equal(body.schaalfactor, 0.5);
@@ -75,6 +76,7 @@ test('AC1: alle hoeveelheden schalen mee en tijden en temperaturen blijven gelij
   assert.deepEqual(ingredients, [{ ...recept.ingredients[0], amount_g: 2000 }]);
   assert.deepEqual(hops, [{ ...recept.hops[0], amount_g: 20 }]);
   assert.deepEqual(extras, [{ ...recept.extras[0], amount: 100 }]);
+  assert.deepEqual(body.recept_snapshot.boil_time, { temperature: 100, duration: 75 });
   assert.deepEqual(body.recept_snapshot.mash_schedule, recept.mash_schedule);
   assert.deepEqual(body.recept_snapshot.fermentation_schedule, recept.fermentation_schedule);
 });
@@ -108,7 +110,7 @@ test('AC3: de opgeslagen sessie blijft identiek na wijzigen en verwijderen van h
   assert.deepEqual(JSON.parse(opgeslagen.geschaalde_hoeveelheden as string), body.geschaalde_hoeveelheden);
 
   const pad = `${receptenPad}/${recept.id}`;
-  assert.equal((await vraag('PUT', pad, { name: 'Vervangen recept', recept_volume: 15 })).status, 200);
+  assert.equal((await vraag('PUT', pad, { name: 'Vervangen recept', base_volume_l: 15 })).status, 200);
   assert.deepEqual(zoek.get(body.id), opgeslagen);
   assert.equal((await vraag('DELETE', pad)).status, 204);
   assert.equal((await vraag('GET', pad)).status, 404);
@@ -141,11 +143,14 @@ test('Swagger toont de groep en voorbeelden voor de aanvraag en de sessie', asyn
   assert.deepEqual(operatie.requestBody.content['application/json'].schema.example, {
     recept_id: 1, doel_volume_liter: 30,
   });
-  assert.equal(operatie.responses['201'].content['application/json'].schema.example.schaalfactor, 1.5);
+  const voorbeeld = operatie.responses['201'].content['application/json'].schema.example;
+  assert.equal(voorbeeld.schaalfactor, 1.5);
+  assert.equal(voorbeeld.recept_snapshot.base_volume_l, 20);
+  assert.deepEqual(voorbeeld.recept_snapshot.boil_time, { temperature: 100, duration: 75 });
 });
 
 test('een recept zonder water of ingrediënten levert lege hoeveelheden op', async () => {
-  const { status, body: recept } = await vraag('POST', receptenPad, { name: 'Basisrecept', recept_volume: 20 });
+  const { status, body: recept } = await vraag('POST', receptenPad, { name: 'Basisrecept', base_volume_l: 20 });
   assert.equal(status, 201);
   const sessie = await startSessie(recept.id, 30);
   assert.equal(sessie.status, 201);

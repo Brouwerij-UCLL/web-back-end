@@ -30,10 +30,11 @@ const voorbeeldRecept = {
   name: 'Voorbeeldrecept',
   beer_style: null,
   description: null,
-  recept_volume: 20,
+  base_volume_l: 20,
   created_at: '2026-11-18 12:00:00',
   updated_at: '2026-11-18 12:00:00',
   water: { mash_water_l: 20, sparge_water_l: 5 },
+  boil_time: { temperature: 100, duration: 75 },
   ingredients: [voorbeeldMout],
   hops: [voorbeeldHop],
   extras: [],
@@ -41,7 +42,7 @@ const voorbeeldRecept = {
   fermentation_schedule: { steps: [{ step_nr: 1, temperature_c: 20, duration_days: 10 }] },
 } satisfies z.input<typeof Recipe>;
 
-const voorbeeldFactor = voorbeeldInvoer.doel_volume_liter / voorbeeldRecept.recept_volume;
+const voorbeeldFactor = voorbeeldInvoer.doel_volume_liter / voorbeeldRecept.base_volume_l;
 
 export const Brouwsessie = z.object({
   id: z.number().int().positive(),

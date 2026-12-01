@@ -24,7 +24,7 @@ brouwsessies.route({
     if (!recept) throw new HttpFout(404, `recept ${body.recept_id} niet gevonden`);
 
     const snapshot = Recipe.parse(recept);
-    const schaalfactor = body.doel_volume_liter / snapshot.recept_volume;
+    const schaalfactor = body.doel_volume_liter / snapshot.base_volume_l;
     const { water, ingredients, hops, extras } = snapshot;
     const geschaald = GeschaaldeHoeveelheden.safeParse({
       water: water === null ? null : {

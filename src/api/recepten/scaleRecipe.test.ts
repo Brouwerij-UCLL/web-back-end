@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { app } from '../../app.ts';
 import { scaleRecipe } from '../../database/recepten/scale.ts';
+import type { Recipe } from '../../database/recepten/queries.ts';
 
 describe('Recept schalen (GET /api/recipes/:id/scaled)', () => {
   // Hulpfunctie om requests naar je Express-app te sturen
@@ -28,8 +29,9 @@ describe('Recept schalen (GET /api/recipes/:id/scaled)', () => {
     assert.equal(res.status, 200);
     assert.equal(res.body.target_volume_l, 30);
 
-    const verwachteFactor = Number((30 / vooraf.body.recept_volume).toFixed(4));
+    const verwachteFactor = Number((30 / vooraf.body.base_volume_l).toFixed(4));
     assert.equal(res.body.scale_factor, verwachteFactor);
+    assert.equal(res.body.recipe.recept_volume, vooraf.body.base_volume_l);
 
     // Controleer of maisch- en vergistingsschema ongewijzigd zijn gebleven
     assert.deepStrictEqual(res.body.mash_schedule, vooraf.body.mash_schedule);
@@ -60,23 +62,24 @@ describe('Recept schalen (GET /api/recipes/:id/scaled)', () => {
   });
 
   it('Unit test: gedeelde scaleRecipe-functie rekent ingrediënten, hop, extras en water juist uit', () => {
-    const dummyRecept = {
+    const dummyRecept: Recipe = {
       id: 1,
       name: 'Test Tripel',
       beer_style: 'Tripel',
       description: null,
-      recept_volume: 20,
+      base_volume_l: 20,
       created_at: '2026-01-01T00:00:00Z',
       updated_at: '2026-01-01T00:00:00Z',
       water: { mash_water_l: 16, sparge_water_l: 12 },
-      ingredients: [{ ingredient_id: 1, name: 'Pilsmout', amount_g: 5000 }],
-      hops: [{ hop_id: 1, name: 'Saaz', amount_g: 40, boil_time_min: 60 }],
-      extras: [{ extra_ingredient_id: 1, name: 'Koriander', amount: 10, unit: 'g', add_moment: 'koken', boil_time_min: 10 }],
+      boil_time: null,
+      ingredients: [{ ingredient_id: 1, name: 'Pilsmout', manufacturer: null, amount_g: 5000 }],
+      hops: [{ id: 1, hop_id: 1, name: 'Saaz', alpha_acid_percentage: null, type: 0, origin: null, amount_g: 40, boil_time_min: 60 }],
+      extras: [{ extra_ingredient_id: 1, name: 'Koriander', description: null, amount: 10, unit: 'g', add_moment: 'koken', boil_time_min: 10 }],
       mash_schedule: { steps: [{ step_nr: 1, temperature_c: 63, duration_min: 45 }] },
       fermentation_schedule: { steps: [{ step_nr: 1, temperature_c: 20, duration_days: 14 }] },
     };
 
-    const resultaat = scaleRecipe(dummyRecept as any, 30); // factor 1.5
+    const resultaat = scaleRecipe(dummyRecept, 30); // factor 1.5
 
     assert.equal(resultaat.scale_factor, 1.5);
     assert.equal(resultaat.water?.mash_water_l, 24);

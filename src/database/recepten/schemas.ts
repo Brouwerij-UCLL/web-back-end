@@ -47,7 +47,7 @@ export const ScaledRecipeResponse = z
         name: 'Gouden Tripel',
         beer_style: 'Belgische Tripel',
         description: 'Klassieke krachtige blondine.',
-        basis_volume_liter: 20,
+        recept_volume: 20,
       },
       target_volume_l: 30,
       scale_factor: 1.5,

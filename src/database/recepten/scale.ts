@@ -16,7 +16,7 @@ function scaleByUnit(amount: number, unit: string, scaleFactor: number) {
 }
 
 export function scaleRecipe(recipe: Recipe, targetVolumeL: number) {
-  const scaleFactor = Number((targetVolumeL / recipe.recept_volume).toFixed(4));
+  const scaleFactor = Number((targetVolumeL / recipe.base_volume_l).toFixed(4));
 
   const ingredients = recipe.ingredients.map((item) => ({
     ...item,
@@ -52,7 +52,7 @@ export function scaleRecipe(recipe: Recipe, targetVolumeL: number) {
       name: recipe.name,
       beer_style: recipe.beer_style,
       description: recipe.description,
-      recept_volume: recipe.recept_volume,
+      recept_volume: recipe.base_volume_l,
       created_at: recipe.created_at,
       updated_at: recipe.updated_at,
     },
