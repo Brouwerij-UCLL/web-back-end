@@ -53,9 +53,9 @@ const REGELS: Record<SessieOpdracht, Regel> = {
   },
 };
 
-export type SessieOpdrachtResultaat = {
+export type SessieOpdrachtResultaat<O extends SessieOpdracht = SessieOpdracht> = {
   id: number;
-  command: SessieOpdracht;
+  command: O;
   status: BrewSession['status'];
   paused: boolean;
   mac: string;
@@ -66,11 +66,11 @@ function toestand(sessie: BrewSession): string {
   return sessie.status === 'bezig' && sessie.paused ? 'bezig (gepauzeerd)' : sessie.status;
 }
 
-export async function stuurSessieOpdracht(
+export async function stuurSessieOpdracht<O extends SessieOpdracht>(
   id: number,
-  opdracht: SessieOpdracht,
+  opdracht: O,
   { timeoutMs = ACK_TIMEOUT_MS }: { timeoutMs?: number } = {},
-): Promise<SessieOpdrachtResultaat> {
+): Promise<SessieOpdrachtResultaat<O>> {
   const regel = REGELS[opdracht];
   const sessie = getBrewSession(id);
   if (!sessie) throw new HttpFout(404, `brouwsessie ${id} niet gevonden`);
