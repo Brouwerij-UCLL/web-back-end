@@ -2,6 +2,7 @@ import { createBrewSession, getRunningBrewSession, setBrewSessionStatus, type Br
 import { scaleRecipe, type ScaledRecipe } from '../../database/brewSessions/scale.ts';
 import { getDevice } from '../../database/devices/queries.ts';
 import { getRecept } from '../../database/recepten/queries.ts';
+import { ketelIsGestopt } from '../../mqtt/melding.ts';
 import { ACK_TIMEOUT_MS, AckTimeoutFout, GeenBrokerFout, stuurOpdracht } from '../../mqtt/opdrachten.ts';
 import { HttpFout } from '../openapi/route.ts';
 
@@ -26,7 +27,15 @@ export async function startBrewSession(
   }
 
   const lopend = getRunningBrewSession(input.mac);
-  if (lopend) throw new HttpFout(409, `brouwsessie ${lopend.id} loopt nog op installatie ${input.mac} (status ${lopend.status})`);
+  if (lopend) {
+    // Meldt de ketel "stop", dan brouwt hij niet: de oude sessie is achtergebleven (bv. gepusht maar nooit begonnen)
+    // en wordt afgesloten, zodat het nieuwe recept wel kan. Anders loopt er echt nog iets: 409.
+    if (!ketelIsGestopt(input.mac)) {
+      throw new HttpFout(409, `brouwsessie ${lopend.id} loopt nog op installatie ${input.mac} (status ${lopend.status})`);
+    }
+    setBrewSessionStatus(lopend.id, 'mislukt');
+    console.log(`[BROUWSESSIE] ${input.mac} meldt stop; achtergebleven brouwsessie ${lopend.id} afgesloten (mislukt)`);
+  }
 
   // Eerst bewaren (status gestart): zo krijgt een tweede push meteen 409, ook terwijl deze nog op de ack wacht.
   const geschaald = scaleRecipe(recept, input.volume_l);

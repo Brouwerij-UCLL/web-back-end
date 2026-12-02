@@ -9,10 +9,17 @@ import { gebeurtenissen } from '../events.ts';
 // opnieuw werkt alleen het tijdstip bij. Een leeg bericht wist de melding.
 //
 // Een melding met naam "stop" (hoofdletters en spaties niet meegerekend) stopt ook de sessie: de sessie die op die
-// installatie bezig is, wordt mislukt (met eindtijd). Alleen bij een nieuwe stop-melding, en alleen een sessie die
-// bezig is: een net gepushte sessie (gestart) blijft staan, ook als de ketel nog "stop" meldt van de vorige keer.
+// installatie loopt (gestart of bezig), wordt mislukt (met eindtijd). Dat gebeurt bij een nieuwe stop-melding; een
+// herhaalde "stop" doet niets meer. Meldt de ketel bij het pushen van een nieuw recept nog "stop", dan sluit
+// POST /api/brew-sessions een achtergebleven sessie af in plaats van 409 te geven (zie ketelIsGestopt).
 
 const isStop = (naam: string) => naam.trim().toLowerCase() === 'stop';
+
+// true als de laatste melding van deze installatie "stop" is: de ketel brouwt dan niet.
+export function ketelIsGestopt(mac: string): boolean {
+  const melding = laatste.get(mac);
+  return melding !== undefined && isStop(melding.naam);
+}
 
 export const BrouwMelding = z.looseObject({
   nr: z.union([z.string().trim().min(1), z.number()]).transform(String),
@@ -65,7 +72,7 @@ export function verwerkMelding(mac: string, payload: string): LaatsteMelding | u
   if (nieuw) {
     const sessie = getRunningBrewSession(mac);
     gebeurtenissen.emit('brouw.melding', { mac, session_id: sessie?.id ?? null, nr, naam, at: tijd });
-    if (sessie && sessie.status === 'bezig' && isStop(naam)) {
+    if (sessie && isStop(naam)) {
       setBrewSessionStatus(sessie.id, 'mislukt');
       console.log(`[MELDING] ${mac}: stop gemeld; brouwsessie ${sessie.id} is gestopt (mislukt)`);
     }
