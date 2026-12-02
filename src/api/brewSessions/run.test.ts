@@ -67,7 +67,7 @@ test('de installatie van de sessie krijgt cmd/start, en na de ack is de sessie b
   assert.equal(verstuurd.length, 1);
   assert.equal(verstuurd[0]!.topic, `brouwer/${KETEL}/cmd/start`);
   assert.equal(verstuurd[0]!.qos, 1);
-  assert.deepEqual(verstuurd[0]!.payload.data, { session_id: id });
+  assert.deepEqual(verstuurd[0]!.payload.data, {});
   assert.deepEqual(body, { id, status: 'bezig', mac: KETEL, message_id: verstuurd[0]!.payload.message_id });
   assert.equal(getBrewSession(id)!.status, 'bezig');
 });

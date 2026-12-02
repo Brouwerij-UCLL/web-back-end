@@ -149,7 +149,7 @@ test('pause: cmd/pause naar de installatie, na de ack is de sessie gepauzeerd en
   assert.equal(verstuurd.length, 1);
   assert.equal(verstuurd[0]!.topic, `brouwer/${KETEL}/cmd/pause`);
   assert.equal(verstuurd[0]!.qos, 1);
-  assert.deepEqual(verstuurd[0]!.payload.data, { session_id: id });
+  assert.deepEqual(verstuurd[0]!.payload.data, {});
   assert.deepEqual(body, {
     id,
     command: 'pause',

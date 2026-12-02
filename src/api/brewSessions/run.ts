@@ -9,7 +9,7 @@ import { ACK_TIMEOUT_MS, AckTimeoutFout, GeenBrokerFout, stuurOpdracht } from '.
 import { HttpFout } from '../openapi/route.ts';
 
 // Opdrachten voor een brouwsessie die al naar een installatie gepusht is. Elke opdracht gaat naar de installatie
-// van de sessie (de mac uit het pushen) op brouwer/<mac>/cmd/<opdracht> als {"message_id", "data": {"session_id"}},
+// van de sessie (de mac uit het pushen) op brouwer/<mac>/cmd/<opdracht> als {"message_id", "data": {}},
 // QoS 1. Pas na haar ack verandert de sessie; weigert ze of antwoordt ze niet, dan blijft alles zoals het was.
 //
 //   start   gestart            -> bezig        het gepushte recept laten beginnen
@@ -86,7 +86,7 @@ export async function stuurSessieOpdracht<O extends SessieOpdracht>(
 
   let ack;
   try {
-    ack = await stuurOpdracht(mac, opdracht, { session_id: id }, { qos: 1, timeoutMs });
+    ack = await stuurOpdracht(mac, opdracht, {}, { qos: 1, timeoutMs });
   } catch (error) {
     if (error instanceof GeenBrokerFout) throw new HttpFout(503, `brouwsessie ${id} ${regel.verb}: ${error.message}`);
     if (error instanceof AckTimeoutFout) throw new HttpFout(504, `brouwsessie ${id} ${regel.verb}: ${error.message}`);
