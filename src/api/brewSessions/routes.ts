@@ -85,7 +85,7 @@ brewSessions.route({
   summary: 'Brouwsessie laten beginnen',
   description:
     'Stuurt de installatie van de sessie (de mac uit het pushen) de opdracht start op brouwer/<mac>/cmd/start (QoS 1), ' +
-    'als {"message_id", "data": {"session_id"}}. Na haar ack krijgt de sessie de status bezig. Weigert ze of antwoordt ze ' +
+    'als {"message_id", "data": {}}. Na haar ack krijgt de sessie de status bezig. Weigert ze of antwoordt ze ' +
     'niet binnen 10 seconden, dan blijft de sessie gestart en kan het opnieuw.',
   params: BrewSessionParams,
   response: RunBrewSessionResult,
@@ -135,7 +135,7 @@ for (const b of besturing) {
     summary: b.summary,
     description:
       `Stuurt de installatie van de sessie ${b.wat}. Het bericht gaat naar brouwer/<mac>/cmd/${b.command} (QoS 1), als ` +
-      `{"message_id", "data": {"session_id"}}. ${b.voorwaarde} Weigert de installatie of antwoordt ze niet binnen ` +
+      `{"message_id", "data": {}}. ${b.voorwaarde} Weigert de installatie of antwoordt ze niet binnen ` +
       '10 seconden, dan verandert er niets en kan het opnieuw.',
     params: BrewSessionParams,
     response: BrewSessionCommandResult,
