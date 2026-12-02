@@ -1,5 +1,5 @@
 import { config } from '../../config.ts';
-import { getRecept, getRecepten, getReceptIngredients } from '../../database/recepten/queries.ts';
+import { getRecept, getRecepten, getReceptenPagina, getReceptIngredients } from '../../database/recepten/queries.ts';
 import {
   maakRecept,
   ontbrekendeIds,
@@ -11,6 +11,7 @@ import {
 import { getHopAdditions } from '../../database/recepten/hopAdditions.ts';
 import { getExtras } from '../../database/recepten/extras.ts';
 import { getMashSchedule, replaceMashSchedule } from '../../database/recepten/mashSchedule.ts';
+import { getRecipeBoilTime } from '../../database/recepten/boilTime.ts';
 import { getWater, saveWater } from '../../database/recepten/water.ts';
 import { getFermentationSchedule, replaceFermentationSchedule } from '../../database/recepten/fermentationSchedule.ts';
 import {
@@ -21,6 +22,8 @@ import {
   updateFermentable,
   type FermentableResult,
 } from '../../database/recepten/fermentables.ts';
+import { BREW_SESSION_HISTORY, getBrewSessionsForRecipe } from '../../database/brewSessions/queries.ts';
+import { RecipeBrewSessionList } from '../brewSessions/schemas.ts';
 import { createRoutes, HttpFout } from '../openapi/route.ts';
 import {
   FermentableInput,
@@ -31,6 +34,8 @@ import {
   MashSchedule,
   MashScheduleInput,
   Recipe,
+  RecipePageParams,
+  RecipeBoilTime,
   RecipeExtraList,
   RecipeIngredient,
   RecipeIngredientList,
@@ -61,6 +66,20 @@ recepten.route({
 
 recepten.route({
   method: 'get',
+  path: '/page/:page',
+  summary: 'Receptenpagina opvragen',
+  description:
+    'Geeft maximaal 8 recepten op naam. Geef het paginanummer mee in het URL-pad; paginanummers beginnen bij 1. ' +
+    'Met `orderBy=desc` wordt de volgorde omgekeerd (Z tot A); standaard is A tot Z.',
+  params: RecipePageParams,
+  query: RecipesQuery,
+  response: RecipeList,
+  responseDescription: 'De gevraagde pagina met maximaal 8 recepten',
+  handler: ({ params, query }) => getReceptenPagina(params.page, query.orderBy),
+});
+
+recepten.route({
+  method: 'get',
   path: '/:id',
   summary: 'Eén recept',
   params: ReceptIdParams,
@@ -73,7 +92,6 @@ recepten.route({
     return recept;
   },
 });
-
 recepten.route({
   method: 'get',
   path: '/:id/ingredients',
@@ -437,5 +455,39 @@ recepten.route({
     if (!ingredient) throw new HttpFout(404, `ingrediënt ${params.ingredientId} zit niet in recept ${params.id}`);
     deleteFermentable(params.id, params.ingredientId);
     return ingredient;
+  },
+});
+
+recepten.route({
+  method: 'get',
+  path: '/:id/boil-time',
+  summary: 'Laatste kookstap van een recept',
+  description: 'Geeft de temperatuur in °C en duur in minuten van de geregistreerde laatste kookstap.',
+  params: ReceptIdParams,
+  response: RecipeBoilTime,
+  responseDescription: 'De temperatuur en duur van de laatste kookstap',
+  errors: { 404: 'Het recept of de kookstap is niet gevonden' },
+  handler: ({ params }) => {
+    if (!receptBestaat(params.id)) throw new HttpFout(404, `recept ${params.id} niet gevonden`);
+    const kooktijd = getRecipeBoilTime(params.id);
+    if (!kooktijd) throw new HttpFout(404, `kookstap voor recept ${params.id} niet gevonden`);
+    return kooktijd;
+  },
+});
+
+recepten.route({
+  method: 'get',
+  path: '/:id/brew-sessions',
+  summary: 'Historiek van een recept: de laatste brouwsessies',
+  description:
+    `De ${BREW_SESSION_HISTORY} recentste brouwsessies van het recept, recentste eerst. Elke sessie toont het recept zoals het ` +
+    'gepland was (recipe_snapshot) en het verslag van de ketel (report). Oudere sessies worden niet bewaard.',
+  params: ReceptIdParams,
+  response: RecipeBrewSessionList,
+  responseDescription: 'De sessies; een lege lijst als er met dit recept nog niet gebrouwen werd',
+  errors: { 404: nietGevonden },
+  handler: ({ params }) => {
+    if (!receptBestaat(params.id)) throw new HttpFout(404, `recept ${params.id} niet gevonden`);
+    return getBrewSessionsForRecipe(params.id);
   },
 });
