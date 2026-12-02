@@ -1,5 +1,6 @@
+import { deleteRecipe, getRecipeListItem, getRecipes, getRecept, getReceptIngredients, updateRecipeBasics } from '../../database/recepten/queries.ts';
+import { maakRecept, ontbrekendeIds, receptBestaat, vervangRecept, type RecipeInput as RecipeInputData } from '../../database/recepten/saveRecipe.ts';
 import { config } from '../../config.ts';
-import { getRecept, getRecepten, getReceptenPagina, getReceptIngredients } from '../../database/recepten/queries.ts';
 import {
   maakRecept,
   ontbrekendeIds,
@@ -25,6 +26,7 @@ import {
 import { BREW_SESSION_HISTORY, getBrewSessionsForRecipe } from '../../database/brewSessions/queries.ts';
 import { RecipeBrewSessionList } from '../brewSessions/schemas.ts';
 import { createRoutes, HttpFout } from '../openapi/route.ts';
+import { HopAdditionInput, HopAdditionList, HopAdditionParams, HopAdditionResponse,FermentationSchedule, FermentationScheduleInput, Recipe, MashSchedule, MashScheduleInput, RecipeExtra, RecipeExtraInput, RecipeExtraList, RecipeExtraParams, RecipeExtraUpdate, RecipeIngredientList, RecipeInput, RecipeList, RecipeListItem, RecipeQuery, RecipeUpdate, ReceptIdParams, Water, WaterInput } from './schemas.ts';
 import {
   FermentableInput,
   FermentableParams,
@@ -57,6 +59,51 @@ recepten.route({
   method: 'get',
   path: '/',
   summary: 'Lijst van alle recepten',
+  description: 'Alle recepten met hun basisvolume en aanmaak- en wijzigingstijd. Met `?search=` zoek je op een deel van de naam en met `?beer_style=` filter je op bierstijl. Met `?sort=` kan de lijst gesorteerd worden, standaard alfabetisch gesorteerd op naam; met `&direction=` pas je de sortering aan.',
+  query: RecipeQuery,
+  response: RecipeList,
+  responseDescription: 'De recepten',
+  handler: ({ query }) => getRecipes(query),
+});
+
+recepten.route({
+  method: 'put',
+  path: '/:id',
+  summary: 'Recept wijzigen',
+  description: 'Vervangt de naam, bierstijl, beschrijving en het basisvolume van het recept. Ingrediënten, water en schema’s blijven ongewijzigd.',
+  params: ReceptIdParams,
+  body: RecipeUpdate,
+  response: RecipeListItem,
+  responseDescription: 'Het gewijzigde recept',
+  errors: { 404: nietGevonden },
+  handler: ({ params, body }) => {
+    const recipe = updateRecipeBasics(params.id, body);
+    if (!recipe) throw new HttpFout(404, `recept ${params.id} niet gevonden`);
+    return recipe;
+  },
+});
+
+recepten.route({
+  method: 'delete',
+  path: '/:id',
+  summary: 'Recept verwijderen',
+  description: 'Verwijdert ook de ingrediënten, het water en de schema’s van het recept. Brouwsessies blijven bewaard; zolang er een brouwsessie loopt, kan het recept niet worden verwijderd.',
+  params: ReceptIdParams,
+  status: 204,
+  response: RecipeListItem,
+  responseDescription: 'Het recept is verwijderd',
+  errors: {
+    404: nietGevonden,
+    409: 'Het recept kan niet worden verwijderd zolang er een brouwsessie loopt',
+  },
+  handler: ({ params }) => {
+    const recipe = getRecipeListItem(params.id);
+    if (!recipe) throw new HttpFout(404, `recept ${params.id} niet gevonden`);
+    const result = deleteRecipe(params.id);
+    if (result === 'active_session') throw new HttpFout(409, `recept ${params.id} kan niet worden verwijderd zolang er een brouwsessie loopt`);
+    if (result === 'not_found') throw new HttpFout(404, `recept ${params.id} niet gevonden`);
+    return recipe;
+  },
   description: 'Alle recepten met hun algemene gegevens, alfabetisch op naam. Met `orderBy=desc` in omgekeerde volgorde (Z tot A).',
   query: RecipesQuery,
   response: RecipeList,
@@ -190,7 +237,7 @@ recepten.route({
 
 recepten.route({
   method: 'put',
-  path: '/:id',
+  path: '/:id/full',
   summary: 'Volledig recept vervangen',
   description:
     'Vervangt de basisgegevens en alle onderdelen van een bestaand recept (in één transactie). Onderdelen die niet meegestuurd worden, zijn daarna leeg.',
