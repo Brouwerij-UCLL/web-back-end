@@ -71,7 +71,7 @@ brewSessions.route({
   responseDescription: 'De sessie is gestart: de installatie heeft het recept geladen',
   errors: {
     404: 'Er bestaat geen recept met dit id of geen installatie met deze mac',
-    409: 'Er loopt al een brouwsessie op deze installatie',
+    409: 'Er loopt al een brouwsessie op deze installatie (meldt de ketel "stop", dan wordt die oude sessie afgesloten en is er geen 409)',
     502: 'De installatie antwoordde dat het recept niet geladen kon worden; de sessie is mislukt',
     503: 'De installatie is offline of kent de opdracht recept niet (er is niets verstuurd), of er is geen verbinding met de MQTT-broker (de sessie is mislukt)',
     504: 'De installatie bevestigde niet binnen 10 seconden; de sessie is mislukt',
