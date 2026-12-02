@@ -80,25 +80,36 @@ function beperkHistoriek(recipeId: number | null): void {
 
 export type BrewReportResult = { session: BrewSession; nieuw: boolean };
 
-// Verwerkt het verslag van de ketel na een brouwbeurt. Loopt er een sessie van dat recept, dan krijgt die het
-// verslag en wordt ze afgesloten (klaar, of mislukt als de brouwbeurt afgebroken werd). Anders komt er een
-// nieuwe, afgesloten sessie met het recept zoals het nu is (recipe_id null als het recept onbekend is).
+// Verwerkt het verslag van de ketel na een brouwbeurt. Het verslag bevat alleen de receptnaam (geen session_id),
+// dus het hoort bij de sessie die op die installatie (mac) loopt. Zonder mac, of als daar niets loopt: de lopende
+// sessie van dat recept zonder andere installatie. Die sessie krijgt het verslag en wordt afgesloten (klaar, of
+// mislukt als de brouwbeurt afgebroken werd). Anders komt er een nieuwe, afgesloten sessie met het recept zoals
+// het nu is (recipe_id null als het recept onbekend is).
 export function saveBrewReport(
   recipeId: number | null,
   recipeSnapshot: unknown,
   report: unknown,
   afgebroken: boolean,
+  mac: string | null = null,
 ): BrewReportResult {
   const status: BrewSessionStatus = afgebroken ? 'mislukt' : 'klaar';
+  const lopendeStatus = LOPEND.map(() => '?').join(', ');
   return inTransactie(() => {
+    const opMac =
+      mac === null
+        ? undefined
+        : (db
+            .prepare(`SELECT id FROM brew_sessions WHERE mac = ? AND status IN (${lopendeStatus}) ORDER BY id DESC LIMIT 1`)
+            .get(mac, ...LOPEND) as { id: number } | undefined);
     const lopend =
-      recipeId === null
+      opMac ??
+      (recipeId === null
         ? undefined
         : (db
             .prepare(
-              `SELECT id FROM brew_sessions WHERE recipe_id = ? AND status IN (${LOPEND.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 1`,
+              `SELECT id FROM brew_sessions WHERE recipe_id = ? AND (mac IS NULL OR mac = ?) AND status IN (${lopendeStatus}) ORDER BY id DESC LIMIT 1`,
             )
-            .get(recipeId, ...LOPEND) as { id: number } | undefined);
+            .get(recipeId, mac, ...LOPEND) as { id: number } | undefined));
 
     if (lopend) {
       db.prepare("UPDATE brew_sessions SET report = ?, status = ?, paused = 0, ended_at = datetime('now') WHERE id = ?").run(
@@ -111,9 +122,9 @@ export function saveBrewReport(
 
     const { lastInsertRowid } = db
       .prepare(
-        "INSERT INTO brew_sessions (recipe_id, recipe_snapshot, report, status, ended_at) VALUES (?, ?, ?, ?, datetime('now'))",
+        "INSERT INTO brew_sessions (recipe_id, recipe_snapshot, report, status, ended_at, mac) VALUES (?, ?, ?, ?, datetime('now'), ?)",
       )
-      .run(recipeId, JSON.stringify(recipeSnapshot), JSON.stringify(report), status);
+      .run(recipeId, JSON.stringify(recipeSnapshot), JSON.stringify(report), status, mac);
     beperkHistoriek(recipeId);
     return { session: getBrewSession(Number(lastInsertRowid))!, nieuw: true };
   });

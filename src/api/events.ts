@@ -11,7 +11,8 @@ import { gebeurtenissen, type Gebeurtenissen } from '../events.ts';
 //   event: meting          data: {"mac", "sensor", "value", "unit", "at"}
 //   event: actuator.state  data: {"mac", "actuator", "state", "at"}
 //   event: fout            data: {"mac", "code", "message", "at"}
-//   event: brouw.melding   data: {"mac", "session_id", "nr", "naam", "at"}
+//   event: brouw.melding   data: {"mac", "session_id", "nr", "naam", "at", ...extra velden van de ketel}
+//   event: brouw.status    data: {"mac", "session_id", "fase", "stap", "doel", "rest", "pauze", "at"} (~elke seconde)
 
 export const eventsRouter = Router();
 
@@ -26,6 +27,7 @@ const doorgestuurd = [
   'actuator.state',
   'fout',
   'brouw.melding',
+  'brouw.status',
 ] as const satisfies (keyof Gebeurtenissen)[];
 
 function stuur(res: Response, event: string, data: unknown): void {

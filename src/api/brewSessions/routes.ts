@@ -1,4 +1,5 @@
 import { getBrewSession, listBrewSessions, type BrewSession as Sessie } from '../../database/brewSessions/queries.ts';
+import { getLaatsteStatus } from '../../mqtt/brouwStatus.ts';
 import { getLaatsteMelding } from '../../mqtt/melding.ts';
 import { createRoutes, HttpFout } from '../openapi/route.ts';
 import { runBrewSession, stuurSessieOpdracht } from './run.ts';
@@ -16,11 +17,12 @@ import { startBrewSession } from './start.ts';
 
 export const brewSessions = createRoutes('/api/brew-sessions', 'brouwsessies');
 
-// Voegt de laatste melding van de ketel toe, alleen bij een sessie die nog loopt (gestart of bezig).
+// Voegt de laatste melding en toestand van de ketel toe, alleen bij een sessie die nog loopt (gestart of bezig).
 function metMelding(sessie: Sessie) {
   const loopt = (sessie.status === 'gestart' || sessie.status === 'bezig') && sessie.mac !== null;
   const last_message = loopt ? (getLaatsteMelding(sessie.mac!) ?? null) : null;
-  return { ...sessie, recipe_snapshot: sessie.recipe_snapshot as Record<string, unknown>, last_message };
+  const live_status = loopt ? (getLaatsteStatus(sessie.mac!) ?? null) : null;
+  return { ...sessie, recipe_snapshot: sessie.recipe_snapshot as Record<string, unknown>, last_message, live_status };
 }
 
 brewSessions.route({
@@ -105,10 +107,13 @@ const besturing = [
   {
     command: 'next',
     summary: 'Naar de volgende stap',
-    wat: 'de opdracht next: de installatie sluit de huidige stap van het recept af en begint aan de volgende',
-    voorwaarde: 'De sessie moet bezig zijn en niet gepauzeerd.',
-    responseDescription: 'De installatie is naar de volgende stap gegaan',
-    conflict: 'De sessie is niet bezig (gestart, klaar of mislukt), is gepauzeerd, of hoort bij geen installatie',
+    wat:
+      'de opdracht next: het scherm doet de volgende stap van waar het staat (receptoverzicht: start; popup ' +
+      '"voeg mout toe": mout toegevoegd; maischen: rest van de stap overslaan; spoelen: start koken; hop-popup: ' +
+      'hop toegevoegd; SG/pH: overslaan). Wat er gebeurde, volgt als melding (brouw.melding)',
+    voorwaarde: 'De sessie moet gestart zijn, of bezig en niet gepauzeerd.',
+    responseDescription: 'Het scherm heeft de volgende stap uitgevoerd',
+    conflict: 'De sessie is klaar of mislukt, is gepauzeerd, of hoort bij geen installatie',
   },
   {
     command: 'pause',
@@ -125,6 +130,16 @@ const besturing = [
     voorwaarde: 'De sessie moet bezig en gepauzeerd zijn.',
     responseDescription: 'De installatie gaat verder',
     conflict: 'De sessie is niet gepauzeerd, niet bezig, of hoort bij geen installatie',
+  },
+  {
+    command: 'stop',
+    summary: 'Brouwsessie stoppen of annuleren',
+    wat:
+      'de opdracht stop: tijdens het brouwen stopt het scherm de sessie (met verslag, afgebroken: true); op het ' +
+      'receptoverzicht annuleert het. Na de ack is de sessie mislukt',
+    voorwaarde: 'De sessie moet gestart of bezig zijn.',
+    responseDescription: 'De sessie is gestopt',
+    conflict: 'De sessie is al klaar of mislukt, of hoort bij geen installatie',
   },
 ] as const;
 
