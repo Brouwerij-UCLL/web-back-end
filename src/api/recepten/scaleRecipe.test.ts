@@ -28,7 +28,7 @@ describe('Recept schalen (GET /api/recipes/:id/scaled)', () => {
     assert.equal(res.status, 200);
     assert.equal(res.body.target_volume_l, 30);
 
-    const verwachteFactor = Number((30 / vooraf.body.recept_volume).toFixed(4));
+    const verwachteFactor = Number((30 / vooraf.body.base_volume_l).toFixed(4));
     assert.equal(res.body.scale_factor, verwachteFactor);
 
     // Controleer of maisch- en vergistingsschema ongewijzigd zijn gebleven
@@ -65,7 +65,7 @@ describe('Recept schalen (GET /api/recipes/:id/scaled)', () => {
       name: 'Test Tripel',
       beer_style: 'Tripel',
       description: null,
-      recept_volume: 20,
+      base_volume_l: 20,
       created_at: '2026-01-01T00:00:00Z',
       updated_at: '2026-01-01T00:00:00Z',
       water: { mash_water_l: 16, sparge_water_l: 12 },
@@ -79,6 +79,7 @@ describe('Recept schalen (GET /api/recipes/:id/scaled)', () => {
     const resultaat = scaleRecipe(dummyRecept as any, 30); // factor 1.5
 
     assert.equal(resultaat.scale_factor, 1.5);
+    assert.equal(resultaat.recipe.base_volume_l, 20);
     assert.equal(resultaat.water?.mash_water_l, 24);
     assert.equal(resultaat.water?.sparge_water_l, 18);
     assert.equal(resultaat.ingredients[0].amount_g, 7500);
