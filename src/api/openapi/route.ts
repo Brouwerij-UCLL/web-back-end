@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 
 // Groepen in de documentatie; elk endpoint hoort bij precies één groep.
-export type Tag = 'recipes' | 'ingredients' | 'hops' | 'extras' | 'brouwsessies' | 'installatie' | 'health';
+export type Tag = 'recipes' | 'ingredients' | 'hops' | 'extras' | 'brouwsessies' | 'historiek' | 'installatie' | 'health';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
 
@@ -31,6 +31,7 @@ export type RouteDefinitie<P extends z.ZodObject, Q extends z.ZodObject, B exten
   response: R;
   responseDescription: string;
   errors?: Partial<Record<FoutStatus, string>>; // statuscode -> wanneer die fout optreedt
+  tag?: Tag; // andere Swagger-groep dan die van createRoutes, bv. een recept-endpoint in de groep historiek
   auth?: boolean; // true: endpoint vereist een ingelogde gebruiker (JWT)
   handler: (input: { params: z.output<P>; query: z.output<Q>; body: z.output<B> }) => z.input<R> | Promise<z.input<R>>;
 };
@@ -64,7 +65,7 @@ export function createRoutes(mountPath: string, tag: Tag) {
     R extends z.ZodType = z.ZodType,
   >(definitie: RouteDefinitie<P, Q, B, R>): void {
     const { handler, ...documentatie } = definitie;
-    operaties.push({ ...documentatie, pad: mountPath + (definitie.path === '/' ? '' : definitie.path), tag });
+    operaties.push({ ...documentatie, pad: mountPath + (definitie.path === '/' ? '' : definitie.path), tag: definitie.tag ?? tag });
 
     router[definitie.method](definitie.path, async (req: Request, res: Response) => {
       if (definitie.auth && !/^Bearer \S+/.test(req.get('authorization') ?? '')) {

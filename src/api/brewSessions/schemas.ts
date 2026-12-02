@@ -75,7 +75,7 @@ export const BrewSession = z
     },
   });
 
-// ----- Historiek van een recept: GET /api/recipes/{id}/brew-sessions -----
+// ----- Historiek: GET /api/recipes/{id}/brew-sessions en GET /api/brew-sessions -----
 
 const verslagVoorbeeld = {
   recept: 'Boheems Goud',
@@ -91,55 +91,79 @@ const verslagVoorbeeld = {
   spoelen_s: 65,
 };
 
-export const RecipeBrewSession = z
+const opmerkingVoorbeeld = { id: 3, session_id: 12, text: 'Iets te bitter, volgende keer minder hop', created_at: '2026-12-01 14:02:11' };
+
+export const BrewSessionComment = z
   .object({
     id: z.number().int(),
-    recipe_id: z.number().int().nullable(),
-    volume_l: z.number().nullable().meta({ description: 'Gebrouwen volume in liter; null als de sessie niet via de API gestart werd' }),
-    scale_factor: z.number().nullable().meta({ description: 'volume_l / base_volume_l; null als het volume onbekend is' }),
-    status: z.enum(BREW_SESSION_STATUSES),
-    started_at: z.string().meta({ description: 'Tijdstip in het formaat "JJJJ-MM-DD uu:mm:ss"' }),
-    ended_at: z.string().nullable(),
-    recipe_snapshot: z
-      .record(z.string(), z.unknown())
-      .meta({ description: 'Het recept zoals het gepland was: geschaald bij een gestarte sessie, anders het recept op het moment van het verslag' }),
-    report: z
-      .record(z.string(), z.unknown())
-      .nullable()
-      .meta({ description: 'Het verslag van de ketel (brouwer/<mac>/brouw/verslag): wat er effectief gebeurde; null zolang er geen is' }),
-    mac: z.string().nullable().meta({ description: 'De installatie van de sessie; null als die onbekend is' }),
+    session_id: z.number().int(),
+    text: z.string(),
+    created_at: z.string().meta({ description: 'Tijdstip in het formaat "JJJJ-MM-DD uu:mm:ss"' }),
   })
-  .meta({
-    example: {
-      id: 12,
-      recipe_id: 8,
-      volume_l: 25,
-      scale_factor: 1.25,
-      status: 'klaar',
-      started_at: '2026-12-01 09:00:00',
-      ended_at: '2026-12-01 13:10:00',
-      recipe_snapshot: { recipe_id: 8, name: 'Boheems Goud', base_volume_l: 20, volume_l: 25, scale_factor: 1.25 },
-      report: verslagVoorbeeld,
-      mac: '3c0f02d73ff4',
-    },
-  });
+  .meta({ example: opmerkingVoorbeeld });
+
+const historiekVoorbeeld = {
+  id: 12,
+  recipe_id: 8,
+  volume_l: 25,
+  scale_factor: 1.25,
+  status: 'klaar',
+  started_at: '2026-12-01 09:00:00',
+  ended_at: '2026-12-01 13:10:00',
+  recipe_snapshot: { recipe_id: 8, name: 'Boheems Goud', base_volume_l: 20, volume_l: 25, scale_factor: 1.25 },
+  report: verslagVoorbeeld,
+  mac: '3c0f02d73ff4',
+  paused: false,
+  comments: [opmerkingVoorbeeld],
+};
+
+const historiekVelden = {
+  id: z.number().int(),
+  recipe_id: z.number().int().nullable(),
+  volume_l: z.number().nullable().meta({ description: 'Gebrouwen volume in liter; null als de sessie niet via de API gestart werd' }),
+  scale_factor: z.number().nullable().meta({ description: 'volume_l / base_volume_l; null als het volume onbekend is' }),
+  status: z.enum(BREW_SESSION_STATUSES),
+  started_at: z.string().meta({ description: 'Tijdstip in het formaat "JJJJ-MM-DD uu:mm:ss"' }),
+  ended_at: z.string().nullable(),
+  recipe_snapshot: z
+    .record(z.string(), z.unknown())
+    .meta({ description: 'Het recept zoals het gepland was: geschaald bij een gestarte sessie, anders het recept op het moment van het verslag' }),
+  report: z
+    .record(z.string(), z.unknown())
+    .nullable()
+    .meta({ description: 'Het verslag van de ketel (brouwer/<mac>/brouw/verslag): wat er effectief gebeurde; null zolang er geen is' }),
+  mac: z.string().nullable().meta({ description: 'De installatie van de sessie; null als die onbekend is' }),
+  paused: z.boolean().meta({ description: 'true als de installatie gepauzeerd is (de status blijft dan bezig)' }),
+};
+
+// Een sessie zoals ze in de database staat, zonder opmerkingen; GET /api/brew-sessions bouwt hierop verder.
+export const BrewSessionBase = z.object(historiekVelden);
+
+const opmerkingenVeld = {
+  comments: z.array(BrewSessionComment).meta({ description: 'Opmerkingen bij de sessie, oudste eerst' }),
+};
+
+export const RecipeBrewSession = BrewSessionBase.extend(opmerkingenVeld).meta({ example: historiekVoorbeeld });
 
 export const RecipeBrewSessionList = z.array(RecipeBrewSession).meta({
   description: 'Hoogstens de 5 recentste sessies van het recept, recentste eerst',
-  example: [
-    {
-      id: 12,
-      recipe_id: 8,
-      volume_l: 25,
-      scale_factor: 1.25,
-      status: 'klaar',
-      started_at: '2026-12-01 09:00:00',
-      ended_at: '2026-12-01 13:10:00',
-      recipe_snapshot: { recipe_id: 8, name: 'Boheems Goud', base_volume_l: 20, volume_l: 25, scale_factor: 1.25 },
-      report: verslagVoorbeeld,
-      mac: '3c0f02d73ff4',
-    },
-  ],
+  example: [historiekVoorbeeld],
+});
+
+export const RecentBrewSession = z
+  .object({
+    ...historiekVelden,
+    ...opmerkingenVeld,
+    recipe_name: z
+      .string()
+      .nullable()
+      .meta({ description: 'Naam van het recept; uit de bewaarde kopie als het recept verwijderd of onbekend is' }),
+  })
+  .meta({ example: { ...historiekVoorbeeld, recipe_name: 'Boheems Goud' } });
+
+export const RecentBrewSessionList = z.array(RecentBrewSession).meta({
+  description: 'Hoogstens de 5 recentste sessies over alle recepten heen, recentste eerst',
+  example: [{ ...historiekVoorbeeld, recipe_name: 'Boheems Goud' }],
 });
 
 // ----- Sessies opvragen: GET /api/brew-sessions en GET /api/brew-sessions/{id} -----
@@ -178,8 +202,7 @@ export const BrewMessage = z
   })
   .meta({ description: 'Laatste melding van de ketel (brouwer/<mac>/brouw/melding)' });
 
-export const BrewSessionDetail = RecipeBrewSession.extend({
-  paused: z.boolean().meta({ description: 'true als de installatie gepauzeerd is (de status blijft dan bezig)' }),
+export const BrewSessionDetail = BrewSessionBase.extend({
   last_message: BrewMessage.nullable().meta({
     description:
       'Wat de ketel nu meldt (brouwer/<mac>/brouw/melding); alleen bij een sessie die gestart of bezig is, anders null. ' +
@@ -219,3 +242,24 @@ export const BrewSessionCommandResult = z
     message_id: z.string().meta({ description: 'message_id van haar ack' }),
   })
   .meta({ example: { id: 1, command: 'pause', status: 'bezig', paused: true, mac: '3c0f02d73ff4', message_id: '9a1c44d0' } });
+
+// ----- Opmerkingen: POST en DELETE /api/history/{id}/comments -----
+
+export const CommentParams = z
+  .object({
+    id: z.coerce.number().int().positive().meta({ description: 'Id van de brouwsessie', example: 12 }),
+    commentId: z.coerce.number().int().positive().meta({ description: 'Id van de opmerking', example: 3 }),
+  })
+  .meta({ example: { id: 12, commentId: 3 } });
+
+export const CommentInput = z
+  .object({
+    text: z
+      .string({ error: 'tekst is verplicht' })
+      .trim()
+      .min(1, 'tekst is verplicht')
+      .max(1000, 'tekst mag maximaal 1000 tekens lang zijn')
+      .meta({ description: 'De opmerking, 1 tot 1000 tekens' }),
+  })
+  .strict()
+  .meta({ example: { text: 'Iets te bitter, volgende keer minder hop' } });

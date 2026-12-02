@@ -478,6 +478,7 @@ recepten.route({
 recepten.route({
   method: 'get',
   path: '/:id/brew-sessions',
+  tag: 'historiek',
   summary: 'Historiek van een recept: de laatste brouwsessies',
   description:
     `De ${BREW_SESSION_HISTORY} recentste brouwsessies van het recept, recentste eerst. Elke sessie toont het recept zoals het ` +

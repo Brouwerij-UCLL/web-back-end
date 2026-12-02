@@ -1,5 +1,6 @@
 import { db } from '../db.ts';
 import { inTransactie } from '../recepten/saveRecipe.ts';
+import { getCommentsForSessions, type BrewSessionComment } from './comments.ts';
 
 // Brouwsessies (tabel brew_sessions). Een sessie bewaart een kopie van het geschaalde recept
 // (recipe_snapshot), zodat ze ongewijzigd blijft als het recept later verandert of verwijderd wordt.
@@ -119,9 +120,32 @@ export function saveBrewReport(
 }
 
 // De historiek van een recept: zijn bewaarde sessies, recentste eerst (hoogstens BREW_SESSION_HISTORY).
-export function getBrewSessionsForRecipe(recipeId: number): BrewSession<Record<string, unknown>>[] {
+export type BrewSessionWithComments = BrewSession<Record<string, unknown>> & { comments: BrewSessionComment[] };
+
+// Vult elke sessie aan met haar opmerkingen (oudste eerst), in één extra query.
+function metOpmerkingen(rijen: Rij[]): BrewSessionWithComments[] {
+  const sessies = rijen.map((rij) => naarSessie({ ...rij }) as BrewSession<Record<string, unknown>>);
+  const opmerkingen = getCommentsForSessions(sessies.map((sessie) => sessie.id));
+  return sessies.map((sessie) => ({ ...sessie, comments: opmerkingen.get(sessie.id) ?? [] }));
+}
+
+export function getBrewSessionsForRecipe(recipeId: number): BrewSessionWithComments[] {
   const rijen = db.prepare(`SELECT ${kolommen} FROM brew_sessions WHERE recipe_id = ? ORDER BY id DESC`).all(recipeId) as Rij[];
-  return rijen.map((rij) => naarSessie({ ...rij }) as BrewSession<Record<string, unknown>>);
+  return metOpmerkingen(rijen);
+}
+
+export type RecentBrewSession = BrewSessionWithComments & { recipe_name: string | null };
+
+// De recentste sessies over alle recepten heen (hoogstens BREW_SESSION_HISTORY), recentste eerst, met de
+// receptnaam: uit het recept zelf, of uit de bewaarde kopie als het recept verwijderd of onbekend is.
+export function getRecentBrewSessions(): RecentBrewSession[] {
+  const rijen = db.prepare(`SELECT ${kolommen} FROM brew_sessions ORDER BY id DESC LIMIT ?`).all(BREW_SESSION_HISTORY) as Rij[];
+  const naam = db.prepare('SELECT name FROM recipes WHERE recipe_id = ?');
+  return metOpmerkingen(rijen).map((sessie) => {
+    const huidig = sessie.recipe_id === null ? undefined : (naam.get(sessie.recipe_id) as { name: string } | undefined);
+    const kopie = sessie.recipe_snapshot.name;
+    return { ...sessie, recipe_name: huidig?.name ?? (typeof kopie === 'string' ? kopie : null) };
+  });
 }
 
 export type BrewSessionFilter = { status?: BrewSessionStatus; mac?: string };
