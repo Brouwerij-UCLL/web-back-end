@@ -168,6 +168,18 @@ Pushen en beginnen zijn twee aparte stappen:
 
 1. **Recept pushen:** `POST /api/brew-sessions` met `{"recipe_id": 1, "volume_l": 25, "mac": "3c0f02d73ff4"}`. De installatie met die mac krijgt het volledige geschaalde recept (water, mout, hop, extra's, maisch-, kook- en vergistingsschema) met de `session_id` op `brouwer/<mac>/cmd/recept` (QoS 2). Na haar `ack` is de sessie `gestart` (`201`). Per installatie loopt er hoogstens één sessie (`409`). Een onbekende installatie geeft `404`; offline of zonder `recept` in haar `commands` geeft `503`. Bevestigt ze niet of weigert ze (`504`/`502`), dan is de sessie `mislukt`.
 2. **Beginnen:** `POST /api/brew-sessions/{id}/start` (zonder body) stuurt `{"message_id": "…", "data": {"session_id": 1}}` naar `brouwer/<mac>/cmd/start` (QoS 1) van de installatie van die sessie. Na haar `ack` is de sessie `bezig` (`200`). Antwoorden: `404` (onbekende sessie), `409` (sessie is niet `gestart`), `502` (installatie weigerde), `503` (installatie offline of onbekend, `start` niet in haar `commands`, of geen verbinding met de broker), `504` (geen ack binnen 10 s). Bij `502` en `504` blijft de sessie `gestart`, zodat je opnieuw kan proberen.
+3. **Besturen tijdens het brouwen** (zonder body, sessie moet `bezig` zijn): `POST /api/brew-sessions/{id}/next` (naar de volgende stap), `/pause` en `/resume`. Ze sturen `{"message_id": "…", "data": {"session_id": 1}}` naar `brouwer/<mac>/cmd/next`, `cmd/pause` of `cmd/resume` (QoS 1). Na de `ack` geeft het antwoord `{"id", "command", "status", "paused", "mac", "message_id"}`. Een gepauzeerde sessie blijft `bezig` met `paused: true`; `next` en `pause` kunnen dan niet (`409`), alleen `resume`. Verder dezelfde fouten als bij beginnen; bij `502` en `504` verandert er niets. De installatie moet `next`, `pause` en `resume` in haar `commands` zetten.
+
+Sessies opvragen: `GET /api/brew-sessions` (recentste eerst, met `?status=` en/of `?mac=`; bv. `?mac=3c0f02d73ff4&status=bezig` voor de sessie die nu op die installatie loopt) en `GET /api/brew-sessions/{id}`. Beide tonen het geschaalde recept, de status, `paused`, de installatie en na afloop het verslag van de ketel.
+
+**Historiek** (groep `historiek` in Swagger): per recept worden de 5 laatste brouwsessies met het verslag van de ketel bewaard; oudere vallen weg, samen met hun opmerkingen.
+
+- `GET /api/history`: de 5 laatst opgeslagen brouwsessies over alle recepten heen, recentste eerst, met `recipe_name` en `comments`.
+- `GET /api/recipes/{id}/brew-sessions`: de historiek van één recept.
+- `POST /api/history/{id}/comments` met `{"text": "..."}` (1 tot 1000 tekens): opmerking plaatsen (`201`). Een sessie kan meerdere opmerkingen hebben, oudste eerst.
+- `DELETE /api/history/{id}/comments/{commentId}`: opmerking verwijderen (`204`), alleen via haar eigen sessie (anders `404`).
+
+Tijdens het brouwen stuurt de ketel constant op `brouwer/<mac>/brouw/melding` wat hij nu doet, als `{"nr": "22", "naam": "…"}` (`nr` mag ook een getal zijn). De back-end houdt per installatie alleen de **laatste** melding bij, in het geheugen. Zolang de sessie van die installatie `gestart` of `bezig` is, tonen beide GET’s ze als `last_message`: `{"nr", "naam", "since", "at"}`, met `since` = sinds wanneer deze melding geldt en `at` = wanneer ze het laatst binnenkwam (UTC). Anders is `last_message` `null`. Een **nieuwe** melding (ander `nr` of andere `naam`) gaat live naar `/api/events` als `brouw.melding`; dezelfde melding opnieuw werkt alleen `at` bij. De melding verandert niets aan de sessie, behalve **`naam: "stop"`** (hoofdletters en spaties niet meegerekend): dan wordt de sessie die op die installatie `bezig` is, `mislukt` (met eindtijd). Dat gebeurt alleen bij een *nieuwe* stop-melding en alleen bij een sessie die `bezig` is; een net gepushte sessie (`gestart`) blijft staan, ook als de ketel nog `stop` meldt van de vorige keer. Laad na een `brouw.melding` met `stop` de sessie opnieuw om `mislukt` te zien.
 
 ### Status van de back-end
 
@@ -182,6 +194,7 @@ Elk toestel gebruikt zijn MAC-adres als id: 12 hexadecimale tekens in kleine let
 - Een leeg retained bericht op `brouwer/<mac>/info` haalt een toestel definitief weg.
 - Metingen komen binnen op `brouwer/<mac>/sensor/<naam>` (een getal met een punt, bv. `66.8`) en de toestand van een actuator op `brouwer/<mac>/actuator/<naam>/state` (bv. `on`, `off` of `40`). De back-end houdt per sensor en actuator alleen de laatste waarde bij (tabel `device_readings`); het toestel toont die als `value`/`state` met `updated_at`. De historiek per brouwsessie volgt nog (SCRUM-79).
 - Foutmeldingen van een toestel komen op `brouwer/<mac>/fout`, als JSON `{"code", "message"}` of als platte tekst. Ze worden gelogd en live doorgestuurd, niet bewaard.
+- Tijdens het brouwen meldt de ketel op `brouwer/<mac>/brouw/melding` wat hij nu doet (`{"nr", "naam"}`). Alleen de laatste melding wordt bijgehouden (in het geheugen) en een nieuwe live doorgestuurd; zie *Brouwsessie laten beginnen*. Een leeg bericht wist ze.
 - Ongeldige berichten (geen MAC-adres, geen JSON, geen `type`, een meting die geen getal is) worden gelogd en genegeerd.
 
 ### Live updates (Server-Sent Events)
@@ -197,6 +210,7 @@ Elk toestel gebruikt zijn MAC-adres als id: 12 hexadecimale tekens in kleine let
 | `meting` | `{"mac", "sensor", "value", "unit", "at"}` |
 | `actuator.state` | `{"mac", "actuator", "state", "at"}` |
 | `fout` | `{"mac", "code", "message", "at"}` |
+| `brouw.melding` | `{"mac", "session_id", "nr", "naam", "at"}`: alleen als de melding verandert; `session_id` is de sessie die op die installatie loopt (of `null`) |
 
 Valt de verbinding weg, dan verbindt de browser na 3 s vanzelf opnieuw en krijgt hij een nieuwe snapshot. In Angular:
 

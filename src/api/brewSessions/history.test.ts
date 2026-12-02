@@ -237,7 +237,7 @@ describe('GET /api/recipes/{id}/brew-sessions', () => {
     assert.deepEqual(eerste.report, verslag, 'wat de ketel effectief deed');
     for (const sessie of body) {
       assert.deepEqual(Object.keys(sessie).sort(), [
-        'comments', 'ended_at', 'id', 'mac', 'recipe_id', 'recipe_snapshot', 'report', 'scale_factor', 'started_at', 'status', 'volume_l',
+        'comments', 'ended_at', 'id', 'mac', 'paused', 'recipe_id', 'recipe_snapshot', 'report', 'scale_factor', 'started_at', 'status', 'volume_l',
       ]);
     }
   });

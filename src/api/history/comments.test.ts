@@ -3,8 +3,8 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
-// De 5 laatste brouwsessies over alle recepten heen (GET /api/brew-sessions) en opmerkingen bij een sessie
-// (POST en DELETE /api/brew-sessions/{id}/comments). Sessies komen binnen als verslag van de ketel, net als in het echt.
+// De 5 laatste brouwsessies over alle recepten heen (GET /api/history) en opmerkingen bij een sessie
+// (POST en DELETE /api/history/{id}/comments). Sessies komen binnen als verslag van de ketel, net als in het echt.
 // Op een tijdelijke database in het geheugen met de mockdata uit de migraties.
 process.env.DATABASE_FILE = ':memory:';
 
@@ -61,16 +61,16 @@ const receptId = (naam: string) => (db.prepare('SELECT recipe_id FROM recipes WH
 const opmerkingenInDatabase = (sessie: number) =>
   (db.prepare('SELECT count(*) AS n FROM brew_session_comments WHERE session_id = ?').get(sessie) as { n: number }).n;
 
-describe(`GET /api/brew-sessions: de ${BREW_SESSION_HISTORY} laatste sessies over alle recepten heen`, () => {
+describe(`GET /api/history: de ${BREW_SESSION_HISTORY} laatste sessies over alle recepten heen`, () => {
   test('zonder sessies is de lijst leeg', async () => {
-    assert.deepEqual(await vraag('GET', '/api/brew-sessions'), { status: 200, body: [] });
+    assert.deepEqual(await vraag('GET', '/api/history'), { status: 200, body: [] });
   });
 
   test('geeft de 5 recentste sessies, recentste eerst, met de receptnaam', async () => {
     const recepten = ['Boheems Goud', 'Gouden Tripel', 'Limburgs Witje', 'Boheems Goud', 'Citra Breeze IPA', 'Gouden Tripel'];
     const ids = recepten.map(brouw);
 
-    const { status, body } = await vraag('GET', '/api/brew-sessions');
+    const { status, body } = await vraag('GET', '/api/history');
 
     assert.equal(status, 200);
     assert.equal(body.length, BREW_SESSION_HISTORY);
@@ -83,7 +83,7 @@ describe(`GET /api/brew-sessions: de ${BREW_SESSION_HISTORY} laatste sessies ove
 
   test('de receptnaam komt uit de bewaarde kopie als het recept onbekend is', async () => {
     brouw('Bestaat Niet');
-    const { body } = await vraag('GET', '/api/brew-sessions');
+    const { body } = await vraag('GET', '/api/history');
     assert.equal(body[0].recipe_id, null);
     assert.equal(body[0].recipe_name, 'Bestaat Niet');
   });
@@ -93,17 +93,17 @@ describe(`GET /api/brew-sessions: de ${BREW_SESSION_HISTORY} laatste sessies ove
     brouw('Limburgs Witje');
     assert.equal((await vraag('DELETE', `/api/recipes/${id}`)).status, 204);
 
-    const { body } = await vraag('GET', '/api/brew-sessions');
+    const { body } = await vraag('GET', '/api/history');
     assert.equal(body[0].recipe_id, null);
     assert.equal(body[0].recipe_name, 'Limburgs Witje');
   });
 });
 
-describe('POST /api/brew-sessions/{id}/comments: opmerking plaatsen', () => {
+describe('POST /api/history/{id}/comments: opmerking plaatsen', () => {
   test('geeft 201 met de opmerking, zonder spaties rond de tekst', async () => {
     const sessie = brouw('Boheems Goud');
 
-    const { status, body } = await vraag('POST', `/api/brew-sessions/${sessie}/comments`, { text: '  Iets te bitter  ' });
+    const { status, body } = await vraag('POST', `/api/history/${sessie}/comments`, { text: '  Iets te bitter  ' });
 
     assert.equal(status, 201);
     assert.ok(Number.isInteger(body.id));
@@ -114,10 +114,10 @@ describe('POST /api/brew-sessions/{id}/comments: opmerking plaatsen', () => {
 
   test('meerdere opmerkingen staan oudste eerst, in de lijst en in de historiek van het recept', async () => {
     const sessie = brouw('Boheems Goud');
-    await vraag('POST', `/api/brew-sessions/${sessie}/comments`, { text: 'Eerste' });
-    await vraag('POST', `/api/brew-sessions/${sessie}/comments`, { text: 'Tweede' });
+    await vraag('POST', `/api/history/${sessie}/comments`, { text: 'Eerste' });
+    await vraag('POST', `/api/history/${sessie}/comments`, { text: 'Tweede' });
 
-    const lijst = (await vraag('GET', '/api/brew-sessions')).body;
+    const lijst = (await vraag('GET', '/api/history')).body;
     assert.deepEqual(lijst[0].comments.map((c: { text: string }) => c.text), ['Eerste', 'Tweede']);
     const historiek = (await vraag('GET', `/api/recipes/${receptId('Boheems Goud')}/brew-sessions`)).body;
     assert.deepEqual(historiek[0].comments.map((c: { text: string }) => c.text), ['Eerste', 'Tweede']);
@@ -126,9 +126,9 @@ describe('POST /api/brew-sessions/{id}/comments: opmerking plaatsen', () => {
   test('opmerkingen horen bij hun eigen sessie', async () => {
     const goud = brouw('Boheems Goud');
     const tripel = brouw('Gouden Tripel');
-    await vraag('POST', `/api/brew-sessions/${goud}/comments`, { text: 'Alleen bij Goud' });
+    await vraag('POST', `/api/history/${goud}/comments`, { text: 'Alleen bij Goud' });
 
-    const lijst = (await vraag('GET', '/api/brew-sessions')).body as { id: number; comments: unknown[] }[];
+    const lijst = (await vraag('GET', '/api/history')).body as { id: number; comments: unknown[] }[];
     assert.equal(lijst.find((s) => s.id === goud)!.comments.length, 1);
     assert.equal(lijst.find((s) => s.id === tripel)!.comments.length, 0);
   });
@@ -143,7 +143,7 @@ describe('POST /api/brew-sessions/{id}/comments: opmerking plaatsen', () => {
   for (const [omschrijving, body, melding] of ongeldig) {
     test(`${omschrijving} geeft 400 en er wordt niets opgeslagen`, async () => {
       const sessie = brouw('Boheems Goud');
-      const antwoord = await vraag('POST', `/api/brew-sessions/${sessie}/comments`, body);
+      const antwoord = await vraag('POST', `/api/history/${sessie}/comments`, body);
       assert.equal(antwoord.status, 400);
       assert.match(antwoord.body.fout, melding);
       assert.equal(opmerkingenInDatabase(sessie), 0);
@@ -152,36 +152,36 @@ describe('POST /api/brew-sessions/{id}/comments: opmerking plaatsen', () => {
 
   test('precies 1000 tekens mag', async () => {
     const sessie = brouw('Boheems Goud');
-    assert.equal((await vraag('POST', `/api/brew-sessions/${sessie}/comments`, { text: 'x'.repeat(1000) })).status, 201);
+    assert.equal((await vraag('POST', `/api/history/${sessie}/comments`, { text: 'x'.repeat(1000) })).status, 201);
   });
 
   test('een sessie die niet bestaat, geeft 404 in het gedeelde foutformaat', async () => {
-    const { status, body } = await vraag('POST', '/api/brew-sessions/9999/comments', { text: 'Hallo' });
+    const { status, body } = await vraag('POST', '/api/history/9999/comments', { text: 'Hallo' });
     assert.equal(status, 404);
     assert.deepEqual(body, { fout: 'brouwsessie 9999 niet gevonden' });
   });
 });
 
-describe('DELETE /api/brew-sessions/{id}/comments/{commentId}: opmerking verwijderen', () => {
+describe('DELETE /api/history/{id}/comments/{commentId}: opmerking verwijderen', () => {
   test('geeft 204 en de opmerking is weg; de andere blijven', async () => {
     const sessie = brouw('Boheems Goud');
-    const { body: eerste } = await vraag('POST', `/api/brew-sessions/${sessie}/comments`, { text: 'Weg ermee' });
-    await vraag('POST', `/api/brew-sessions/${sessie}/comments`, { text: 'Blijft' });
+    const { body: eerste } = await vraag('POST', `/api/history/${sessie}/comments`, { text: 'Weg ermee' });
+    await vraag('POST', `/api/history/${sessie}/comments`, { text: 'Blijft' });
 
-    const antwoord = await vraag('DELETE', `/api/brew-sessions/${sessie}/comments/${eerste.id}`);
+    const antwoord = await vraag('DELETE', `/api/history/${sessie}/comments/${eerste.id}`);
 
     assert.equal(antwoord.status, 204);
     assert.equal(antwoord.body, undefined);
-    const lijst = (await vraag('GET', '/api/brew-sessions')).body;
+    const lijst = (await vraag('GET', '/api/history')).body;
     assert.deepEqual(lijst[0].comments.map((c: { text: string }) => c.text), ['Blijft']);
   });
 
   test('een opmerking via een andere sessie verwijderen geeft 404, en ze blijft bestaan', async () => {
     const goud = brouw('Boheems Goud');
     const tripel = brouw('Gouden Tripel');
-    const { body: opmerking } = await vraag('POST', `/api/brew-sessions/${goud}/comments`, { text: 'Van Goud' });
+    const { body: opmerking } = await vraag('POST', `/api/history/${goud}/comments`, { text: 'Van Goud' });
 
-    const { status, body } = await vraag('DELETE', `/api/brew-sessions/${tripel}/comments/${opmerking.id}`);
+    const { status, body } = await vraag('DELETE', `/api/history/${tripel}/comments/${opmerking.id}`);
 
     assert.equal(status, 404);
     assert.match(body.fout, new RegExp(`opmerking ${opmerking.id} hoort niet bij brouwsessie ${tripel}`));
@@ -190,26 +190,26 @@ describe('DELETE /api/brew-sessions/{id}/comments/{commentId}: opmerking verwijd
 
   test('een tweede keer verwijderen geeft 404', async () => {
     const sessie = brouw('Boheems Goud');
-    const { body: opmerking } = await vraag('POST', `/api/brew-sessions/${sessie}/comments`, { text: 'Eén keer' });
-    await vraag('DELETE', `/api/brew-sessions/${sessie}/comments/${opmerking.id}`);
-    assert.equal((await vraag('DELETE', `/api/brew-sessions/${sessie}/comments/${opmerking.id}`)).status, 404);
+    const { body: opmerking } = await vraag('POST', `/api/history/${sessie}/comments`, { text: 'Eén keer' });
+    await vraag('DELETE', `/api/history/${sessie}/comments/${opmerking.id}`);
+    assert.equal((await vraag('DELETE', `/api/history/${sessie}/comments/${opmerking.id}`)).status, 404);
   });
 
   test('bij een sessie die niet bestaat, geeft 404', async () => {
-    assert.equal((await vraag('DELETE', '/api/brew-sessions/9999/comments/1')).status, 404);
+    assert.equal((await vraag('DELETE', '/api/history/9999/comments/1')).status, 404);
   });
 });
 
 describe('opmerkingen verdwijnen mee met hun sessie', () => {
   test('valt een sessie uit de historiek van haar recept, dan zijn ook haar opmerkingen weg', async () => {
     const oudste = brouw('Boheems Goud');
-    await vraag('POST', `/api/brew-sessions/${oudste}/comments`, { text: 'Verdwijnt mee' });
-    await vraag('POST', `/api/brew-sessions/${oudste}/comments`, { text: 'Ook deze' });
+    await vraag('POST', `/api/history/${oudste}/comments`, { text: 'Verdwijnt mee' });
+    await vraag('POST', `/api/history/${oudste}/comments`, { text: 'Ook deze' });
 
     for (let i = 0; i < BREW_SESSION_HISTORY; i++) brouw('Boheems Goud');
 
     assert.equal(db.prepare('SELECT 1 FROM brew_sessions WHERE id = ?').get(oudste), undefined, 'de sessie is uit de historiek');
     assert.equal(opmerkingenInDatabase(oudste), 0, 'de opmerkingen zijn mee verwijderd');
-    assert.equal((await vraag('POST', `/api/brew-sessions/${oudste}/comments`, { text: 'Te laat' })).status, 404);
+    assert.equal((await vraag('POST', `/api/history/${oudste}/comments`, { text: 'Te laat' })).status, 404);
   });
 });

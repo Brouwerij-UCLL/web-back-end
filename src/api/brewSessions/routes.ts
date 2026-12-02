@@ -1,14 +1,14 @@
-import { addComment, deleteComment, getComments } from '../../database/brewSessions/comments.ts';
-import { BREW_SESSION_HISTORY, getBrewSession, getRecentBrewSessions } from '../../database/brewSessions/queries.ts';
+import { getBrewSession, listBrewSessions, type BrewSession as Sessie } from '../../database/brewSessions/queries.ts';
+import { getLaatsteMelding } from '../../mqtt/melding.ts';
 import { createRoutes, HttpFout } from '../openapi/route.ts';
-import { runBrewSession } from './run.ts';
+import { runBrewSession, stuurSessieOpdracht } from './run.ts';
 import {
   BrewSession,
-  BrewSessionComment,
+  BrewSessionCommandResult,
+  BrewSessionDetail,
+  BrewSessionList,
   BrewSessionParams,
-  CommentInput,
-  CommentParams,
-  RecentBrewSessionList,
+  BrewSessionQuery,
   RunBrewSessionResult,
   StartBrewSessionInput,
 } from './schemas.ts';
@@ -16,57 +16,42 @@ import { startBrewSession } from './start.ts';
 
 export const brewSessions = createRoutes('/api/brew-sessions', 'brouwsessies');
 
-const sessieNietGevonden = 'Er bestaat geen brouwsessie met dit id (ze kan uit de historiek gevallen zijn)';
-
-function sessieOfFout(id: number) {
-  if (!getBrewSession(id)) throw new HttpFout(404, `brouwsessie ${id} niet gevonden`);
+// Voegt de laatste melding van de ketel toe, alleen bij een sessie die nog loopt (gestart of bezig).
+function metMelding(sessie: Sessie) {
+  const loopt = (sessie.status === 'gestart' || sessie.status === 'bezig') && sessie.mac !== null;
+  const last_message = loopt ? (getLaatsteMelding(sessie.mac!) ?? null) : null;
+  return { ...sessie, recipe_snapshot: sessie.recipe_snapshot as Record<string, unknown>, last_message };
 }
 
 brewSessions.route({
   method: 'get',
   path: '/',
-  summary: 'De laatste brouwsessies',
+  summary: 'Alle brouwsessies',
   description:
-    `De ${BREW_SESSION_HISTORY} recentste brouwsessies over alle recepten heen, recentste eerst, met de receptnaam, ` +
-    'het geplande recept, het verslag van de ketel en de opmerkingen.',
-  response: RecentBrewSessionList,
-  responseDescription: 'De sessies; een lege lijst als er nog niet gebrouwen werd',
-  handler: () => getRecentBrewSessions(),
+    'De bewaarde brouwsessies, recentste eerst. Met ?status= alleen die met die status (bv. bezig), met ?mac= alleen die ' +
+    'van één installatie; samen geeft ?mac=…&status=bezig de sessie die nu op die installatie loopt.',
+  query: BrewSessionQuery,
+  response: BrewSessionList,
+  responseDescription: 'De sessies; een lege lijst als er geen zijn',
+  handler: ({ query }) => listBrewSessions(query).map(metMelding),
 });
 
 brewSessions.route({
-  method: 'post',
-  path: '/:id/comments',
-  summary: 'Opmerking bij een brouwsessie plaatsen',
-  description: 'Voegt een opmerking toe aan een sessie in de historiek. Valt de sessie later uit de historiek, dan verdwijnt de opmerking mee.',
+  method: 'get',
+  path: '/:id',
+  summary: 'Eén brouwsessie',
+  description:
+    'De sessie met het geschaalde recept zoals het gepusht werd (recipe_snapshot), haar status, of ze gepauzeerd is, ' +
+    'de installatie (mac), wat de ketel nu meldt (last_message, zolang de sessie loopt) en na afloop het verslag van ' +
+    'de ketel (report). Nieuwe meldingen live volgen via /api/events (brouw.melding).',
   params: BrewSessionParams,
-  body: CommentInput,
-  status: 201,
-  response: BrewSessionComment,
-  responseDescription: 'De geplaatste opmerking',
-  errors: { 404: sessieNietGevonden },
-  handler: ({ params, body }) => {
-    sessieOfFout(params.id);
-    return addComment(params.id, body.text);
-  },
-});
-
-brewSessions.route({
-  method: 'delete',
-  path: '/:id/comments/:commentId',
-  summary: 'Opmerking bij een brouwsessie verwijderen',
-  params: CommentParams,
-  status: 204,
-  response: BrewSessionComment,
-  responseDescription: 'De opmerking is verwijderd',
-  errors: { 404: 'De brouwsessie bestaat niet, of de opmerking hoort niet bij deze sessie' },
+  response: BrewSessionDetail,
+  responseDescription: 'De brouwsessie',
+  errors: { 404: 'Er bestaat geen brouwsessie met dit id' },
   handler: ({ params }) => {
-    sessieOfFout(params.id);
-    const opmerking = getComments(params.id).find((c) => c.id === params.commentId);
-    if (!opmerking || !deleteComment(params.id, params.commentId)) {
-      throw new HttpFout(404, `opmerking ${params.commentId} hoort niet bij brouwsessie ${params.id}`);
-    }
-    return opmerking;
+    const sessie = getBrewSession(params.id);
+    if (!sessie) throw new HttpFout(404, `brouwsessie ${params.id} niet gevonden`);
+    return metMelding(sessie);
   },
 });
 
@@ -114,3 +99,54 @@ brewSessions.route({
   },
   handler: ({ params }) => runBrewSession(params.id),
 });
+
+// Besturen tijdens het brouwen: zelfde verloop als /start, met een andere opdracht en andere voorwaarden.
+const besturing = [
+  {
+    command: 'next',
+    summary: 'Naar de volgende stap',
+    wat: 'de opdracht next: de installatie sluit de huidige stap van het recept af en begint aan de volgende',
+    voorwaarde: 'De sessie moet bezig zijn en niet gepauzeerd.',
+    responseDescription: 'De installatie is naar de volgende stap gegaan',
+    conflict: 'De sessie is niet bezig (gestart, klaar of mislukt), is gepauzeerd, of hoort bij geen installatie',
+  },
+  {
+    command: 'pause',
+    summary: 'Brouwsessie pauzeren',
+    wat: 'de opdracht pause: de installatie houdt de huidige stap aan. Na de ack is paused true; de status blijft bezig',
+    voorwaarde: 'De sessie moet bezig zijn en niet al gepauzeerd.',
+    responseDescription: 'De installatie is gepauzeerd',
+    conflict: 'De sessie is niet bezig, is al gepauzeerd, of hoort bij geen installatie',
+  },
+  {
+    command: 'resume',
+    summary: 'Gepauzeerde brouwsessie laten verdergaan',
+    wat: 'de opdracht resume: de installatie gaat verder waar ze pauzeerde. Na de ack is paused false',
+    voorwaarde: 'De sessie moet bezig en gepauzeerd zijn.',
+    responseDescription: 'De installatie gaat verder',
+    conflict: 'De sessie is niet gepauzeerd, niet bezig, of hoort bij geen installatie',
+  },
+] as const;
+
+for (const b of besturing) {
+  brewSessions.route({
+    method: 'post',
+    path: `/:id/${b.command}`,
+    summary: b.summary,
+    description:
+      `Stuurt de installatie van de sessie ${b.wat}. Het bericht gaat naar brouwer/<mac>/cmd/${b.command} (QoS 1), als ` +
+      `{"message_id", "data": {"session_id"}}. ${b.voorwaarde} Weigert de installatie of antwoordt ze niet binnen ` +
+      '10 seconden, dan verandert er niets en kan het opnieuw.',
+    params: BrewSessionParams,
+    response: BrewSessionCommandResult,
+    responseDescription: b.responseDescription,
+    errors: {
+      404: 'Er bestaat geen brouwsessie met dit id',
+      409: b.conflict,
+      502: `De installatie antwoordde dat ze ${b.command} niet kon uitvoeren`,
+      503: `De installatie is offline, onbekend of kent de opdracht ${b.command} niet, of er is geen verbinding met de MQTT-broker`,
+      504: 'De installatie bevestigde niet binnen 10 seconden',
+    },
+    handler: ({ params }) => stuurSessieOpdracht(params.id, b.command),
+  });
+}

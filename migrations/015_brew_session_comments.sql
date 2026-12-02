@@ -1,4 +1,4 @@
--- Migration 014: Opmerkingen bij brouwsessies
+-- Migration 015: Opmerkingen bij brouwsessies
 -- Een brouwsessie in de historiek kan meerdere opmerkingen krijgen, zoals een logboek.
 -- Valt een sessie uit de historiek (meer dan 5 per recept), dan verdwijnen haar opmerkingen mee.
 

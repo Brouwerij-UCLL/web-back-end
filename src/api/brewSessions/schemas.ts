@@ -102,7 +102,7 @@ export const BrewSessionComment = z
   })
   .meta({ example: opmerkingVoorbeeld });
 
-const sessieVoorbeeld = {
+const historiekVoorbeeld = {
   id: 12,
   recipe_id: 8,
   volume_l: 25,
@@ -113,6 +113,7 @@ const sessieVoorbeeld = {
   recipe_snapshot: { recipe_id: 8, name: 'Boheems Goud', base_volume_l: 20, volume_l: 25, scale_factor: 1.25 },
   report: verslagVoorbeeld,
   mac: '3c0f02d73ff4',
+  paused: false,
   comments: [opmerkingVoorbeeld],
 };
 
@@ -132,29 +133,86 @@ const historiekVelden = {
     .nullable()
     .meta({ description: 'Het verslag van de ketel (brouwer/<mac>/brouw/verslag): wat er effectief gebeurde; null zolang er geen is' }),
   mac: z.string().nullable().meta({ description: 'De installatie van de sessie; null als die onbekend is' }),
+  paused: z.boolean().meta({ description: 'true als de installatie gepauzeerd is (de status blijft dan bezig)' }),
+};
+
+// Een sessie zoals ze in de database staat, zonder opmerkingen; GET /api/brew-sessions bouwt hierop verder.
+export const BrewSessionBase = z.object(historiekVelden);
+
+const opmerkingenVeld = {
   comments: z.array(BrewSessionComment).meta({ description: 'Opmerkingen bij de sessie, oudste eerst' }),
 };
 
-export const RecipeBrewSession = z.object(historiekVelden).meta({ example: sessieVoorbeeld });
+export const RecipeBrewSession = BrewSessionBase.extend(opmerkingenVeld).meta({ example: historiekVoorbeeld });
 
 export const RecipeBrewSessionList = z.array(RecipeBrewSession).meta({
   description: 'Hoogstens de 5 recentste sessies van het recept, recentste eerst',
-  example: [sessieVoorbeeld],
+  example: [historiekVoorbeeld],
 });
 
 export const RecentBrewSession = z
   .object({
     ...historiekVelden,
+    ...opmerkingenVeld,
     recipe_name: z
       .string()
       .nullable()
       .meta({ description: 'Naam van het recept; uit de bewaarde kopie als het recept verwijderd of onbekend is' }),
   })
-  .meta({ example: { ...sessieVoorbeeld, recipe_name: 'Boheems Goud' } });
+  .meta({ example: { ...historiekVoorbeeld, recipe_name: 'Boheems Goud' } });
 
 export const RecentBrewSessionList = z.array(RecentBrewSession).meta({
   description: 'Hoogstens de 5 recentste sessies over alle recepten heen, recentste eerst',
-  example: [{ ...sessieVoorbeeld, recipe_name: 'Boheems Goud' }],
+  example: [{ ...historiekVoorbeeld, recipe_name: 'Boheems Goud' }],
+});
+
+// ----- Sessies opvragen: GET /api/brew-sessions en GET /api/brew-sessions/{id} -----
+
+export const BrewSessionQuery = z
+  .object({
+    status: z
+      .enum(BREW_SESSION_STATUSES, { error: `status moet een van ${BREW_SESSION_STATUSES.join(', ')} zijn` })
+      .optional()
+      .meta({ description: 'Alleen sessies met deze status' }),
+    mac: DeviceParams.shape.mac.optional().meta({ description: 'Alleen sessies van deze installatie (12 hexadecimale tekens)' }),
+  })
+  .meta({ example: { status: 'bezig', mac: '3c0f02d73ff4' } });
+
+const sessieVoorbeeld = {
+  id: 1,
+  recipe_id: 1,
+  volume_l: 25,
+  scale_factor: 1.25,
+  status: 'bezig',
+  paused: false,
+  started_at: '2026-12-01 09:00:00',
+  ended_at: null,
+  recipe_snapshot: geschaaldReceptVoorbeeld,
+  report: null,
+  mac: '3c0f02d73ff4',
+  last_message: { nr: '22', naam: 'Maischen stap 2', since: '2026-12-01 09:41:12', at: '2026-12-01 09:43:57' },
+};
+
+export const BrewMessage = z
+  .object({
+    nr: z.string().meta({ description: 'Nummer van de melding, zoals de ketel het stuurt' }),
+    naam: z.string().meta({ description: 'Tekst van de melding' }),
+    since: z.string().meta({ description: 'Sinds wanneer deze melding geldt ("JJJJ-MM-DD uu:mm:ss", UTC)' }),
+    at: z.string().meta({ description: 'Wanneer ze het laatst binnenkwam ("JJJJ-MM-DD uu:mm:ss", UTC)' }),
+  })
+  .meta({ description: 'Laatste melding van de ketel (brouwer/<mac>/brouw/melding)' });
+
+export const BrewSessionDetail = BrewSessionBase.extend({
+  last_message: BrewMessage.nullable().meta({
+    description:
+      'Wat de ketel nu meldt (brouwer/<mac>/brouw/melding); alleen bij een sessie die gestart of bezig is, anders null. ' +
+      'Live volgen via /api/events (brouw.melding).',
+  }),
+}).meta({ example: sessieVoorbeeld });
+
+export const BrewSessionList = z.array(BrewSessionDetail).meta({
+  description: 'De bewaarde sessies, recentste eerst',
+  example: [sessieVoorbeeld],
 });
 
 // ----- Brouwsessie laten beginnen: POST /api/brew-sessions/{id}/start -----
@@ -172,7 +230,20 @@ export const RunBrewSessionResult = z
   })
   .meta({ example: { id: 1, status: 'bezig', mac: '3c0f02d73ff4', message_id: '7f3a9c2e' } });
 
-// ----- Opmerkingen: POST en DELETE /api/brew-sessions/{id}/comments -----
+// ----- Besturen tijdens het brouwen: POST /api/brew-sessions/{id}/next, /pause, /resume -----
+
+export const BrewSessionCommandResult = z
+  .object({
+    id: z.number().int(),
+    command: z.enum(['next', 'pause', 'resume']).meta({ description: 'De opdracht die de installatie bevestigde' }),
+    status: z.enum(BREW_SESSION_STATUSES),
+    paused: z.boolean().meta({ description: 'Of de installatie nu gepauzeerd is' }),
+    mac: z.string().meta({ description: 'De installatie die de opdracht bevestigde' }),
+    message_id: z.string().meta({ description: 'message_id van haar ack' }),
+  })
+  .meta({ example: { id: 1, command: 'pause', status: 'bezig', paused: true, mac: '3c0f02d73ff4', message_id: '9a1c44d0' } });
+
+// ----- Opmerkingen: POST en DELETE /api/history/{id}/comments -----
 
 export const CommentParams = z
   .object({

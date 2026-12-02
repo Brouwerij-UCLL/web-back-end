@@ -27,6 +27,7 @@ export type BrewSession<Snapshot = unknown> = {
   started_at: string;
   ended_at: string | null;
   mac: string | null; // de installatie waarnaar het recept gepusht werd; null als die onbekend is
+  paused: boolean; // true als de installatie gepauzeerd is (status blijft 'bezig')
 };
 
 export type NewBrewSession<Snapshot = unknown> = {
@@ -37,12 +38,21 @@ export type NewBrewSession<Snapshot = unknown> = {
   mac?: string | null;
 };
 
-type Rij = Omit<BrewSession, 'recipe_snapshot' | 'report'> & { recipe_snapshot: string; report: string | null };
+type Rij = Omit<BrewSession, 'recipe_snapshot' | 'report' | 'paused'> & {
+  recipe_snapshot: string;
+  report: string | null;
+  paused: number;
+};
 
-const kolommen = 'id, recipe_id, volume_l, scale_factor, recipe_snapshot, report, status, started_at, ended_at, mac';
+const kolommen = 'id, recipe_id, volume_l, scale_factor, recipe_snapshot, report, status, started_at, ended_at, mac, paused';
 
 function naarSessie(rij: Rij): BrewSession {
-  return { ...rij, recipe_snapshot: JSON.parse(rij.recipe_snapshot), report: rij.report === null ? null : JSON.parse(rij.report) };
+  return {
+    ...rij,
+    recipe_snapshot: JSON.parse(rij.recipe_snapshot),
+    report: rij.report === null ? null : JSON.parse(rij.report),
+    paused: rij.paused === 1,
+  };
 }
 
 // Slaat een nieuwe sessie op met status 'gestart' en geeft ze terug. In dezelfde transactie worden de oudste
@@ -91,7 +101,7 @@ export function saveBrewReport(
             .get(recipeId, ...LOPEND) as { id: number } | undefined);
 
     if (lopend) {
-      db.prepare("UPDATE brew_sessions SET report = ?, status = ?, ended_at = datetime('now') WHERE id = ?").run(
+      db.prepare("UPDATE brew_sessions SET report = ?, status = ?, paused = 0, ended_at = datetime('now') WHERE id = ?").run(
         JSON.stringify(report),
         status,
         lopend.id,
@@ -138,6 +148,25 @@ export function getRecentBrewSessions(): RecentBrewSession[] {
   });
 }
 
+export type BrewSessionFilter = { status?: BrewSessionStatus; mac?: string };
+
+// Alle bewaarde sessies, recentste eerst, eventueel alleen met deze status en/of van deze installatie.
+export function listBrewSessions(filter: BrewSessionFilter = {}): BrewSession<Record<string, unknown>>[] {
+  const voorwaarden: string[] = [];
+  const waarden: string[] = [];
+  if (filter.status) {
+    voorwaarden.push('status = ?');
+    waarden.push(filter.status);
+  }
+  if (filter.mac) {
+    voorwaarden.push('mac = ?');
+    waarden.push(filter.mac);
+  }
+  const where = voorwaarden.length ? `WHERE ${voorwaarden.join(' AND ')}` : '';
+  const rijen = db.prepare(`SELECT ${kolommen} FROM brew_sessions ${where} ORDER BY id DESC`).all(...waarden) as Rij[];
+  return rijen.map((rij) => naarSessie({ ...rij }) as BrewSession<Record<string, unknown>>);
+}
+
 export function getBrewSession(id: number): BrewSession | undefined {
   const rij = db.prepare(`SELECT ${kolommen} FROM brew_sessions WHERE id = ?`).get(id) as Rij | undefined;
   return rij ? naarSessie({ ...rij }) : undefined;
@@ -153,10 +182,18 @@ export function getRunningBrewSession(mac: string): BrewSession | undefined {
   return rij ? naarSessie({ ...rij }) : undefined;
 }
 
-// Zet de status van een sessie. Bij 'klaar' of 'mislukt' wordt ook de eindtijd ingevuld.
-// undefined als de sessie niet bestaat.
+// Zet de status van een sessie. Bij 'klaar' of 'mislukt' wordt ook de eindtijd ingevuld en is ze niet meer
+// gepauzeerd. undefined als de sessie niet bestaat.
 export function setBrewSessionStatus(id: number, status: BrewSessionStatus): BrewSession | undefined {
-  const eindtijd = AFGELOPEN.includes(status) ? "datetime('now')" : 'ended_at';
-  db.prepare(`UPDATE brew_sessions SET status = ?, ended_at = ${eindtijd} WHERE id = ?`).run(status, id);
+  const afgelopen = AFGELOPEN.includes(status);
+  const eindtijd = afgelopen ? "datetime('now')" : 'ended_at';
+  const pauze = afgelopen ? '0' : 'paused';
+  db.prepare(`UPDATE brew_sessions SET status = ?, ended_at = ${eindtijd}, paused = ${pauze} WHERE id = ?`).run(status, id);
+  return getBrewSession(id);
+}
+
+// Zet of de installatie van een (bezige) sessie gepauzeerd is. undefined als de sessie niet bestaat.
+export function setBrewSessionPaused(id: number, paused: boolean): BrewSession | undefined {
+  db.prepare('UPDATE brew_sessions SET paused = ? WHERE id = ?').run(paused ? 1 : 0, id);
   return getBrewSession(id);
 }
