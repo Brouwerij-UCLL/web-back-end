@@ -6,14 +6,17 @@ import { after, before, test } from 'node:test';
 // Controleert de API-documentatie tegen de acceptatiecriteria, op een tijdelijke database in het geheugen.
 process.env.DATABASE_FILE = ':memory:';
 const { app } = await import('../../app.ts');
+const { handleMessage } = await import('../../mqtt/handlers.ts');
+
+// Toestellen komen alleen via MQTT binnen; meld het voorbeeldtoestel uit de documentatie aan.
+handleMessage('brouwer/a4cf12b3c8e0/info', JSON.stringify({ type: 'ketel', name: 'Brouwketel 1' }));
 
 type Schema = { example?: unknown; $ref?: string; description?: string; items?: Schema; properties?: Record<string, Schema> };
 type MediaType = { schema: Schema };
 type Operation = {
   tags?: string[];
   summary?: string;
-  description?: string;
-  parameters?: { name: string; example?: unknown; schema: Schema }[];
+  parameters?: { name: string; in?: string; required?: boolean; example?: unknown; schema: Schema }[];
   requestBody?: { content: Record<string, MediaType> };
   responses: Record<string, { description: string; content?: Record<string, MediaType> }>;
 };
@@ -72,7 +75,7 @@ test('JWT is gedefinieerd als bearer securityScheme', () => {
 });
 
 test('elk endpoint is volledig gedocumenteerd', () => {
-  const groepen = ['recipes', 'ingredients', 'hops', 'brouwsessies', 'installatie', 'health'];
+  const groepen = ['recipes', 'ingredients', 'hops', 'extras', 'brouwsessies', 'installatie', 'health'];
   for (const [pad, methode, operatie] of operaties()) {
     const naam = `${methode.toUpperCase()} ${pad}`;
     assert.ok(operatie.summary, `${naam}: geen beschrijving`);
@@ -137,9 +140,15 @@ test('receptbeheer is in het Nederlands beschreven en gebruikt Engelse API-velde
 test('"Try it out" met de voorbeeldwaarden geeft het gedocumenteerde antwoord', async () => {
   for (const [pad, methode, operatie] of operaties()) {
     if (methode !== 'get') continue;
-    const url = pad.replace(/\{(\w+)\}/g, (_, naam: string) =>
+    let url = pad.replace(/\{(\w+)\}/g, (_, naam: string) =>
       String(operatie.parameters?.find((parameter) => parameter.name === naam)?.example),
     );
+    const queryParams = (operatie.parameters ?? [])
+      .filter((p) => p.in === 'query' && p.required)
+      .map((p) => `${p.name}=${encodeURIComponent(String(p.example))}`);
+    if (queryParams.length > 0) {
+      url += `?${queryParams.join('&')}`;
+    }
     const antwoord = await fetch(baseUrl + url);
     // Het antwoord wordt in de back-end tegen het schema gecontroleerd; een afwijking zou een 500 geven.
     assert.ok(String(antwoord.status) in operatie.responses, `GET ${url} gaf ${antwoord.status}, wat niet gedocumenteerd is`);

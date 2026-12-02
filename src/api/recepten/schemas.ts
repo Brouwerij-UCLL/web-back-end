@@ -1,10 +1,15 @@
 import { z } from 'zod';
+import { config } from '../../config.ts';
+
+// Maximale capaciteit van de brouwketel (MAX_VOLUME_LITER in .env): bovengrens voor elk volume in liter.
+const maxLiter = config.maxVolumeLiter;
 
 const tripelSummary = {
   id: 2,
   name: 'Gouden Tripel',
   beer_style: 'Belgische Tripel',
   description: 'Klassieke krachtige blondine met fruitige esters en een volle, warme afdronk.',
+  base_volume_l: 20,
 };
 
 const pilsnerMalt = { ingredient_id: 1, name: 'Pilsner Malt', manufacturer: 'Dingemans', amount_g: 5500 };
@@ -14,6 +19,7 @@ const tripel = {
   created_at: '2026-10-14 12:38:49',
   updated_at: '2026-10-14 12:38:49',
   water: { mash_water_l: 20, sparge_water_l: 14 },
+  boil_time: { temperature: 100, duration: 90 },
   ingredients: [
     pilsnerMalt,
     { ingredient_id: 3, name: 'Wheat Malt (Tarwemout)', manufacturer: 'Dingemans', amount_g: 800 },
@@ -64,6 +70,24 @@ export const ReceptIdParams = z
   })
   .meta({ example: { id: 2 } });
 
+export const RecipePageParams = z
+  .object({
+    page: z.coerce.number().int().positive('page moet een positief geheel getal zijn').meta({
+      description: 'Paginanummer vanaf 1; elke pagina bevat maximaal 8 recepten',
+      example: 2,
+    }),
+  })
+  .meta({ example: { page: 2 } });
+
+export const RecipesQuery = z
+  .object({
+    orderBy: z
+      .enum(['asc', 'desc'], { error: 'orderBy moet asc of desc zijn' })
+      .default('asc')
+      .meta({ description: 'Volgorde op naam: asc = A tot Z (standaard), desc = Z tot A', example: 'desc' }),
+  })
+  .meta({ example: { orderBy: 'desc' } });
+
 // ----- Antwoorden -----
 
 const summaryFields = {
@@ -71,6 +95,7 @@ const summaryFields = {
   name: z.string(),
   beer_style: z.string().nullable(),
   description: z.string().nullable(),
+  base_volume_l: z.number().meta({ description: 'Basisvolume van het recept in liter' }),
 };
 
 export const RecipeSummary = z.object(summaryFields).meta({ example: tripelSummary });
@@ -189,12 +214,20 @@ export const RecipeExtraList = z
     corianderExtra,
   ] });
 
+const boilTimeFields = {
+  temperature: z.number().meta({ description: 'Temperatuur in °C' }),
+  duration: z.number().int().meta({ description: 'Duur in minuten' }),
+};
+
+const boilTime = z.object(boilTimeFields);
+
 export const Recipe = z
   .object({
     ...summaryFields,
     created_at: z.string().meta({ description: 'Tijdstip in het formaat "JJJJ-MM-DD uu:mm:ss"' }),
     updated_at: z.string().meta({ description: 'Tijdstip in het formaat "JJJJ-MM-DD uu:mm:ss"' }),
     water: z.object({ mash_water_l: z.number(), sparge_water_l: z.number() }).nullable(),
+    boil_time: boilTime.nullable(),
     ingredients: z.array(RecipeIngredient),
     hops: z.array(hopAddition),
     extras: z.array(RecipeExtra),
@@ -208,7 +241,6 @@ export const Recipe = z
   .meta({ example: tripel });
 
 // ----- Hopgiften van een recept: /api/recipes/{id}/hops (SCRUM-52) -----
-// De invoer (HopAdditionInput) staat verder, bij de invoer van het volledige recept.
 
 const saazGift = {
   id: 7,
@@ -220,15 +252,6 @@ const saazGift = {
   amount_g: 45,
   boil_time_min: 60,
 };
-
-export const HopAdditionParams = z
-  .object({
-    id: z.coerce.number().int().positive().meta({ description: 'Id van het recept', example: 2 }),
-    hopAdditionId: z.coerce.number().int().positive().meta({ description: 'Id van de hopgift', example: 4 }),
-  })
-  .meta({ example: { id: 2, hopAdditionId: 4 } });
-
-export const HopAdditionResponse = hopAddition.meta({ example: saazGift });
 
 export const HopAdditionList = z
   .array(hopAddition)
@@ -259,10 +282,7 @@ const hopInput = z
     boil_time_min: z.number().int().min(0, 'kooktijd mag niet negatief zijn').max(180, 'kooktijd mag maximaal 180 minuten zijn'),
   })
   .strict();
-
-// Eén hopgift voor POST /api/recipes/{id}/hops en PUT /api/recipes/{id}/hops/{hopAdditionId}.
-export const HopAdditionInput = hopInput.meta({ example: { hop_id: 3, amount_g: 45, boil_time_min: 60 } });
-// Hoeveelheid, toevoegmoment en kooktijd van een extra ingrediënt; gedeeld door het volledige recept en /extras.
+// Hoeveelheid, toevoegmoment en kooktijd van een extra ingrediënt in het volledige recept.
 const extraFields = {
   amount: z.number().positive('hoeveelheid moet groter zijn dan 0'),
   add_moment: z.enum(['beslag', 'koken']),
@@ -296,7 +316,7 @@ const extraInput = z
 
 const mashStepInput = z
   .object({
-    temperature_c: z.number().min(20, 'temperatuur moet tussen 20 en 80 °C liggen').max(80, 'temperatuur moet tussen 20 en 80 °C liggen'),
+    temperature_c: z.number().min(20, 'temperatuur moet tussen 20 en 100 °C liggen').max(100, 'temperatuur moet tussen 20 en 100 °C liggen'),
     duration_min: z.number().int().min(1, 'duur moet tussen 1 en 240 minuten liggen').max(240, 'duur moet tussen 1 en 240 minuten liggen'),
   })
   .strict();
@@ -322,7 +342,9 @@ const recipeInputExample = {
   name: 'Gouden Tripel',
   beer_style: 'Belgische Tripel',
   description: 'Klassieke krachtige blondine met fruitige esters en een volle, warme afdronk.',
+  base_volume_l: 20,
   water: { mash_water_l: 20, sparge_water_l: 14 },
+  boil_time: { temperature: 100, duration: 90 },
   ingredients: [
     { ingredient_id: 1, amount_g: 5500 },
     { ingredient_id: 3, amount_g: 800 },
@@ -346,15 +368,40 @@ export const RecipeInput = z
     name: z.string().trim().min(1, 'naam is verplicht').max(100, 'naam mag maximaal 100 tekens lang zijn'),
     beer_style: optionalText(50, 'bierstijl'),
     description: optionalText(1000, 'beschrijving'),
+    base_volume_l: z
+      .number({ error: 'basisvolume is verplicht en moet een getal zijn' })
+      .positive('basisvolume moet groter zijn dan 0 liter')
+      .max(maxLiter, `basisvolume mag maximaal ${maxLiter} liter zijn`)
+      .meta({ description: `Basisvolume van het recept in liter, groter dan 0 en hoogstens ${maxLiter} (MAX_VOLUME_LITER)` }),
     water: z
       .object({
-        mash_water_l: z.number().positive('maischwater moet groter zijn dan 0 liter').max(500),
-        sparge_water_l: z.number().min(0, 'spoelwater mag niet negatief zijn').max(500),
+        mash_water_l: z
+          .number()
+          .positive('maischwater moet groter zijn dan 0 liter')
+          .max(maxLiter, `maischwater mag maximaal ${maxLiter} liter zijn`),
+        sparge_water_l: z
+          .number()
+          .min(0, 'spoelwater mag niet negatief zijn')
+          .max(maxLiter, `spoelwater mag maximaal ${maxLiter} liter zijn`),
       })
       .strict()
       .nullable()
       .optional()
       .transform((waarde) => waarde ?? null),
+    boil_time: z
+      .object({
+        temperature: z.literal(100, { error: 'temperature moet 100 °C zijn' }).meta({ description: 'Temperatuur in °C; altijd 100' }),
+        duration: z
+          .number({ error: 'duration ontbreekt of is geen getal' })
+          .int({ error: 'duration moet een geheel aantal minuten zijn' })
+          .min(1, { error: 'duration moet minstens 1 minuut zijn' })
+          .meta({ description: 'Duur in minuten, minstens 1' }),
+      })
+      .strict()
+      .nullable()
+      .optional()
+      .transform((waarde) => waarde ?? null)
+      .meta({ description: 'Laatste kookstap; weglaten of null verwijdert de kookstap' }),
     ingredients: z.array(ingredientInput).default([]),
     hops: z.array(hopInput).default([]),
     extras: z.array(extraInput).default([]),
@@ -367,29 +414,6 @@ export const RecipeInput = z
     noDuplicates(recept.extras, (regel) => regel.extra_ingredient_id, 'extras', ctx);
   })
   .meta({ example: recipeInputExample });
-
-// ----- Extra ingrediënten van een recept: /api/recipes/{id}/extras (SCRUM-53) -----
-
-export const RecipeExtraParams = z
-  .object({
-    id: z.coerce.number().int().positive().meta({ description: 'Id van het recept', example: 2 }),
-    extraIngredientId: z.coerce
-      .number()
-      .int()
-      .positive()
-      .meta({ description: 'Id van het extra ingrediënt in de catalogus', example: 2 }),
-  })
-  .meta({ example: { id: 2, extraIngredientId: 2 } });
-
-export const RecipeExtraInput = extraInput.meta({
-  example: { extra_ingredient_id: 1, amount: 10, add_moment: 'koken', boil_time_min: 5 },
-});
-
-export const RecipeExtraUpdate = z
-  .object(extraFields)
-  .strict()
-  .superRefine(checkBoilTime)
-  .meta({ example: { amount: 1000, add_moment: 'beslag', boil_time_min: null } });
 
 // Maischschema: de maischstappen, met de veldnamen van het datamodel.
 // De foutmeldingen noemen de stap (vanaf 1) en het veld.
@@ -407,7 +431,7 @@ const mashScheduleExample = {
   steps: mashScheduleInputExample.steps.map((step, i) => ({ step_nr: i + 1, ...step })),
 };
 
-// Foutmelding voor een veld van een stap, bv. "stap 2: temperature moet tussen 20 en 80 °C liggen (gekregen: 90)".
+// Foutmelding voor een veld van een stap, bv. "stap 2: temperature moet tussen 20 en 100 °C liggen (gekregen: 105)".
 function stepError(text: string) {
   return (issue: { path?: PropertyKey[]; input?: unknown }) => {
     const index = issue.path?.find((part) => typeof part === 'number');
@@ -423,9 +447,9 @@ function received(input: unknown): string {
 const MashStepInput = z.object({
   temperature: z
     .number({ error: stepError('temperature ontbreekt of is geen getal') })
-    .min(20, { error: stepError('temperature moet tussen 20 en 80 °C liggen') })
-    .max(80, { error: stepError('temperature moet tussen 20 en 80 °C liggen') })
-    .meta({ description: 'Temperatuur in °C, van 20 tot en met 80' }),
+    .min(20, { error: stepError('temperature moet tussen 20 en 100 °C liggen') })
+    .max(100, { error: stepError('temperature moet tussen 20 en 100 °C liggen') })
+    .meta({ description: 'Temperatuur in °C, van 20 tot en met 100' }),
   duration: z
     .number({ error: stepError('duration ontbreekt of is geen getal') })
     .int({ error: stepError('duration moet een geheel aantal minuten zijn') })
@@ -465,13 +489,13 @@ export const WaterInput = z
     mash_water_l: z
       .number({ error: 'mash_water_l ontbreekt of is geen getal' })
       .positive({ error: 'mash_water_l moet groter zijn dan 0 liter' })
-      .max(500, { error: 'mash_water_l mag maximaal 500 liter zijn' })
-      .meta({ description: 'Maischwater in liter, groter dan 0' }),
+      .max(maxLiter, { error: `mash_water_l mag maximaal ${maxLiter} liter zijn` })
+      .meta({ description: `Maischwater in liter, groter dan 0 en hoogstens ${maxLiter}` }),
     sparge_water_l: z
       .number({ error: 'sparge_water_l ontbreekt of is geen getal' })
       .min(0, { error: 'sparge_water_l mag niet negatief zijn' })
-      .max(500, { error: 'sparge_water_l mag maximaal 500 liter zijn' })
-      .meta({ description: 'Spoelwater in liter; 0 als er niet gespoeld wordt' }),
+      .max(maxLiter, { error: `sparge_water_l mag maximaal ${maxLiter} liter zijn` })
+      .meta({ description: `Spoelwater in liter, hoogstens ${maxLiter}; 0 als er niet gespoeld wordt` }),
   })
   .strict()
   .meta({ example: waterExample });
@@ -483,6 +507,14 @@ export const Water = z
     sparge_water_l: z.number().nullable().meta({ description: 'Spoelwater in liter; null als het nog niet ingesteld is' }),
   })
   .meta({ example: { recipe_id: 2, ...waterExample } });
+
+export const RecipeBoilTime = z
+  .object({
+    recipe_id: z.number().int(),
+    ...boilTimeFields,
+  })
+  .meta({ example: { recipe_id: 2, temperature: 100, duration: 90 } });
+
 // Vergistingsschema: dezelfde veldnamen als fermentation_schedule in GET /api/recipes/{id}.
 // De foutmeldingen noemen de stap (vanaf 1) en het veld.
 
@@ -534,3 +566,16 @@ export const FermentationSchedule = z
     ),
   })
   .meta({ example: fermentationScheduleExample });
+
+// ----- Vergistbare ingrediënten (moutstort) van een recept -----
+// Een ingrediënt komt uit de catalogus (ingredient_id), de hoeveelheid is in gram: dezelfde regels als
+// ingredients in PUT /api/recipes. Antwoorden hebben hetzelfde formaat als GET /api/recipes/{id}/ingredients.
+
+export const FermentableParams = z
+  .object({
+    id: z.coerce.number().int().positive().meta({ description: 'Id van het recept', example: 2 }),
+    ingredientId: z.coerce.number().int().positive().meta({ description: 'Id van het ingrediënt in de catalogus', example: 1 }),
+  })
+  .meta({ example: { id: 2, ingredientId: 1 } });
+
+export const FermentableInput = ingredientInput.meta({ example: { ingredient_id: 1, amount_g: 5500 } });

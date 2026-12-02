@@ -33,7 +33,7 @@ const validSchedule = {
 };
 
 async function put(recipeId: number | string, body: unknown): Promise<ApiResponse> {
-  const res = await fetch(`${baseUrl}/${recipeId}/maischschema`, {
+  const res = await fetch(`${baseUrl}/${recipeId}/mash-schedule`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
@@ -42,7 +42,7 @@ async function put(recipeId: number | string, body: unknown): Promise<ApiRespons
 }
 
 async function get(recipeId: number | string): Promise<ApiResponse> {
-  const res = await fetch(`${baseUrl}/${recipeId}/maischschema`);
+  const res = await fetch(`${baseUrl}/${recipeId}/mash-schedule`);
   return { status: res.status, body: await res.json() };
 }
 
@@ -149,7 +149,7 @@ describe('AC3: alles of niets', () => {
       steps: [
         { temperature: 50, duration: 10 },
         { temperature: 66, duration: 60 },
-        { temperature: 95, duration: 10 },
+        { temperature: 105, duration: 10 },
       ],
     });
 
@@ -174,7 +174,7 @@ describe('AC3: alles of niets', () => {
 describe('AC4: temperatuur of duur buiten de grenzen', () => {
   const cases = [
     { field: 'temperature', value: 19.9 },
-    { field: 'temperature', value: 80.1 },
+    { field: 'temperature', value: 100.1 },
     { field: 'duration', value: 0 },
     { field: 'duration', value: 241 },
   ];
@@ -197,7 +197,7 @@ describe('AC4: temperatuur of duur buiten de grenzen', () => {
     const response = await put(1, {
       steps: [
         { temperature: 20, duration: 1 },
-        { temperature: 80, duration: 240 },
+        { temperature: 100, duration: 240 },
       ],
     });
     assert.equal(response.status, 200);

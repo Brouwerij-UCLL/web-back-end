@@ -7,6 +7,7 @@ export type RecipeSummary = {
   name: string;
   beer_style: string | null;
   description: string | null;
+  base_volume_l: number; // liter
 };
 
 export type RecipeListItem = {
@@ -71,12 +72,15 @@ export type Recipe = RecipeSummary & {
   created_at: string;
   updated_at: string;
   water: { mash_water_l: number; sparge_water_l: number } | null;
+  boil_time: { temperature: number; duration: number } | null;
   ingredients: RecipeIngredient[];
   hops: HopAddition[];
   extras: RecipeExtra[];
   mash_schedule: { steps: MashStep[] };
   fermentation_schedule: { steps: FermentationStep[] };
 };
+
+export const RECEPTEN_PER_PAGINA = 8;
 
 // Alle recepten voor de lijstweergave, alfabetisch op naam.
 export function getRecipes(filter: RecipeFilter): RecipeListItem[] {
@@ -163,6 +167,17 @@ export function deleteRecipe(id: number): 'deleted' | 'active_session' | 'not_fo
   return 'not_found';
 }
 
+export function getReceptenPagina(page: number = 1, orderBy: 'asc' | 'desc' = 'asc'): RecipeSummary[] {
+  const richting = orderBy === 'desc' ? 'DESC' : 'ASC';
+  return db
+    .prepare(`
+      SELECT recipe_id AS id, name, beer_style, description, base_volume_l
+      FROM recipes
+      ORDER BY name COLLATE NOCASE ${richting}
+      LIMIT ? OFFSET ?`)
+    .all(RECEPTEN_PER_PAGINA, (page - 1) * RECEPTEN_PER_PAGINA) as RecipeSummary[];
+}
+
 export function getRecept(id: number): Recipe | undefined {
   const result = db.prepare(`
     SELECT json_object(
@@ -170,6 +185,7 @@ export function getRecept(id: number): Recipe | undefined {
       'name', recipes.name,
       'beer_style', recipes.beer_style,
       'description', recipes.description,
+      'base_volume_l', recipes.base_volume_l,
       'created_at', recipes.timestamp_create,
       'updated_at', recipes.timestamp_edit,
       'water', json((
@@ -179,6 +195,14 @@ export function getRecept(id: number): Recipe | undefined {
         )
         FROM recipe_water water
         WHERE water.recipe_id = recipes.recipe_id
+      )),
+      'boil_time', json((
+        SELECT json_object(
+          'temperature', boil_time.temperature,
+          'duration', boil_time.duration
+        )
+        FROM recipe_boil_time boil_time
+        WHERE boil_time.recipe_id = recipes.recipe_id
       )),
       'ingredients', json((
         SELECT json_group_array(json_object(

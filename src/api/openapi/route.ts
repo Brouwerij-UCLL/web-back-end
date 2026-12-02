@@ -2,12 +2,12 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 
 // Groepen in de documentatie; elk endpoint hoort bij precies één groep.
-export type Tag = 'recipes' | 'ingredients' | 'hops' | 'brouwsessies' | 'installatie' | 'health';
+export type Tag = 'recipes' | 'ingredients' | 'hops' | 'extras' | 'brouwsessies' | 'installatie' | 'health';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
 
 // Statuscodes waarvoor een endpoint een fout in het formaat {"fout": "..."} kan teruggeven.
-export type FoutStatus = 400 | 401 | 403 | 404 | 409 | 503;
+export type FoutStatus = 400 | 401 | 403 | 404 | 409 | 502 | 503 | 504;
 
 // Gooi dit in een handler om een fout met statuscode terug te sturen.
 export class HttpFout extends Error {
