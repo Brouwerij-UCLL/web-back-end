@@ -51,7 +51,7 @@ export function verwerkVerslag(mac: string, payload: string): BrewReportResult |
   const recept = zoekRecept(verslag.recept);
   if (!recept) console.warn(`[VERSLAG] ${mac}: recept "${verslag.recept}" bestaat niet; verslag bewaard zonder recept`);
 
-  const resultaat = saveBrewReport(recept?.id ?? null, recept ?? { name: verslag.recept }, verslag, verslag.afgebroken);
+  const resultaat = saveBrewReport(recept?.id ?? null, recept ?? { name: verslag.recept }, verslag, verslag.afgebroken, mac);
   const { session, nieuw } = resultaat;
   console.log(
     `[VERSLAG] ${mac}: "${verslag.recept}" ${verslag.afgebroken ? 'afgebroken' : 'klaar'} → ` +
