@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test';
 // Controleert de API-documentatie tegen de acceptatiecriteria, op een tijdelijke database in het geheugen.
 process.env.DATABASE_FILE = ':memory:';
 const { app } = await import('../../app.ts');
+const { db } = await import('../../database/db.ts');
 const { handleMessage } = await import('../../mqtt/handlers.ts');
 
 // Toestellen komen alleen via MQTT binnen; meld het voorbeeldtoestel uit de documentatie aan.
@@ -31,6 +32,11 @@ let baseUrl: string;
 let spec: OpenApi;
 
 before(async () => {
+  db.prepare(`
+    INSERT INTO brew_sessions (recipe_name, target_volume_l, scale_factor, status)
+    VALUES (?, ?, ?, ?)
+  `).run('Voorbeeldbrouwsel', 20, 1, 'voltooid');
+
   server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   baseUrl = `http://localhost:${(server.address() as AddressInfo).port}`;

@@ -80,6 +80,7 @@ describe('Recept schalen (GET /api/recipes/:id/scaled)', () => {
     const resultaat = scaleRecipe(dummyRecept as any, 30); // factor 1.5
 
     assert.equal(resultaat.scale_factor, 1.5);
+    assert.equal(resultaat.recipe.base_volume_l, 20);
     assert.equal(resultaat.water?.mash_water_l, 24);
     assert.equal(resultaat.water?.sparge_water_l, 18);
     assert.equal(resultaat.ingredients[0].amount_g, 7500);
