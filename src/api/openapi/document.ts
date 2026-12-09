@@ -88,6 +88,32 @@ export function getOpenApiDocument(): Record<string, unknown> {
     paths[pad] = { ...paths[pad], [operatie.method]: operatieDocument(operatie) };
   }
 
+  paths['/api/events'] = {
+    get: {
+      tags: ['installatie'],
+      summary: 'Live gebeurtenissen van de installatie',
+      description:
+        'Een blijvende Server-Sent Events-stroom. Eerst komt een snapshot met toestellen; daarna volgen device.status, ' +
+        'device.updated, device.removed, meting, actuator.state, fout (met mac, code, message en timestamp), ' +
+        'brouw.melding en brouw.status. EventSource maakt automatisch opnieuw verbinding.',
+      operationId: 'getApiEvents',
+      responses: {
+        200: {
+          description: 'Server-Sent Events-stroom met eerst een snapshot en daarna live wijzigingen',
+          content: {
+            'text/event-stream': {
+              schema: {
+                type: 'string',
+                example: 'event: snapshot\ndata: {"devices":[]}\n\n',
+              },
+            },
+          },
+        },
+        500: foutAntwoord('Onverwachte fout in de back-end'),
+      },
+    },
+  };
+
   document = {
     openapi: '3.1.0',
     info: {

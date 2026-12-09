@@ -11,11 +11,12 @@ const { handleMessage } = await import('../../mqtt/handlers.ts');
 // Toestellen komen alleen via MQTT binnen; meld het voorbeeldtoestel uit de documentatie aan.
 handleMessage('brouwer/a4cf12b3c8e0/info', JSON.stringify({ type: 'ketel', name: 'Brouwketel 1' }));
 
-type Schema = { example?: unknown; $ref?: string };
+type Schema = { type?: string; example?: unknown; $ref?: string };
 type MediaType = { schema: Schema };
 type Operation = {
   tags?: string[];
   summary?: string;
+  description?: string;
   parameters?: { name: string; in?: string; required?: boolean; example?: unknown; schema: Schema }[];
   requestBody?: { content: Record<string, MediaType> };
   responses: Record<string, { description: string; content?: Record<string, MediaType> }>;
@@ -67,6 +68,16 @@ test('/api/docs/openapi.json is een OpenAPI 3-specificatie', () => {
   assert.ok(Object.keys(spec.paths).length > 0, 'geen endpoints gedocumenteerd');
 });
 
+test('/api/events is gedocumenteerd als Server-Sent Events', () => {
+  const operatie = spec.paths['/api/events']?.get;
+  assert.ok(operatie, 'GET /api/events ontbreekt');
+  assert.ok(operatie.tags?.includes('installatie'));
+  assert.match(operatie.description ?? '', /fout.*timestamp/);
+  const stream = operatie.responses['200']?.content?.['text/event-stream'];
+  assert.equal(stream?.schema.type, 'string');
+  assert.match(String(stream?.schema.example), /event: snapshot/);
+});
+
 test('JWT is gedefinieerd als bearer securityScheme', () => {
   assert.deepEqual(
     { type: spec.components.securitySchemes.bearerAuth?.type, scheme: spec.components.securitySchemes.bearerAuth?.scheme },
@@ -104,6 +115,7 @@ test('elk endpoint is volledig gedocumenteerd', () => {
 test('"Try it out" met de voorbeeldwaarden geeft het gedocumenteerde antwoord', async () => {
   for (const [pad, methode, operatie] of operaties()) {
     if (methode !== 'get') continue;
+    if (pad === '/api/events') continue; // de SSE-stream blijft open
     let url = pad.replace(/\{(\w+)\}/g, (_, naam: string) =>
       String(operatie.parameters?.find((parameter) => parameter.name === naam)?.example),
     );

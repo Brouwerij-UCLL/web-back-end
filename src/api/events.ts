@@ -10,8 +10,9 @@ import { gebeurtenissen, type Gebeurtenissen } from '../events.ts';
 //   event: device.removed  data: {"mac": "..."}
 //   event: meting          data: {"mac", "sensor", "value", "unit", "at"}
 //   event: actuator.state  data: {"mac", "actuator", "state", "at"}
-//   event: fout            data: {"mac", "code", "message", "at"}
-//   event: brouw.melding   data: {"mac", "session_id", "nr", "naam", "at"}
+//   event: fout            data: {"mac", "code", "message", "timestamp"}
+//   event: brouw.melding   data: {"mac", "session_id", "nr", "naam", "at", ...extra velden van de ketel}
+//   event: brouw.status    data: {"mac", "session_id", "fase", "stap", "doel", "rest", "pauze", "at"} (~elke seconde)
 
 export const eventsRouter = Router();
 

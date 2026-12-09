@@ -8,6 +8,8 @@ process.env.DATABASE_FILE = ':memory:';
 const { app } = await import('../app.ts');
 const { handleMessage } = await import('../mqtt/handlers.ts');
 const { gebeurtenissen } = await import('../events.ts');
+const { db } = await import('../database/db.ts');
+const { createBrewSession, setBrewSessionStatus } = await import('../database/brewSessions/queries.ts');
 
 type Bericht = { event: string; data: any };
 
@@ -80,6 +82,7 @@ test('online, offline, een nieuw toestel en verwijderen komen live binnen', asyn
   assert.equal(status.data.mac, 'a4cf12b3c8e0');
   assert.equal(status.data.online, false);
   assert.ok(status.data.last_seen);
+  assert.equal((db.prepare('SELECT count(*) AS n FROM brew_session_events').get() as { n: number }).n, 0);
 
   handleMessage('brouwer/c0ffee000001/info', JSON.stringify({ type: 'kast', name: 'Klimaatkast 1' }));
   const nieuw = await stroom.volgend();
@@ -113,6 +116,7 @@ test('metingen, toestanden en fouten komen live binnen', async () => {
   const fout = await stroom.volgend();
   assert.equal(fout.event, 'fout');
   assert.equal(fout.data.message, 'Deksel staat open');
+  assert.ok(fout.data.timestamp);
   stroom.sluit();
 
   // Wie later verbindt, ziet de laatste waarden meteen in de snapshot.
@@ -121,6 +125,37 @@ test('metingen, toestanden en fouten komen live binnen', async () => {
   const ketel = snapshot.data.devices.find((d: { mac: string }) => d.mac === 'a4cf12b3c8e0');
   assert.equal(ketel.sensors.find((s: { name: string }) => s.name === 'temperatuur').value, 66.8);
   later.sluit();
+});
+
+test('fout en statuswijzigingen worden bij de lopende sessie bewaard en fouten live verstuurd', async () => {
+  handleMessage('brouwer/a4cf12b3c8e0/status', 'online');
+  const sessie = createBrewSession({
+    recipe_id: null,
+    volume_l: null,
+    scale_factor: null,
+    recipe_snapshot: {},
+    mac: 'a4cf12b3c8e0',
+  });
+  const stroom = await verbind();
+  await stroom.volgend(); // snapshot
+
+  handleMessage('brouwer/a4cf12b3c8e0/status', 'offline');
+  await stroom.volgend(); // device.status
+  handleMessage('brouwer/a4cf12b3c8e0/status', 'online');
+  await stroom.volgend(); // device.status
+  handleMessage('brouwer/a4cf12b3c8e0/fout', JSON.stringify({ code: 'DEKSEL', message: 'Deksel staat open' }));
+  const fout = await stroom.volgend();
+
+  const opgeslagen = db
+    .prepare('SELECT type, mac, code, message, timestamp FROM brew_session_events WHERE session_id = ? ORDER BY id')
+    .all(sessie.id) as { type: string; mac: string; code: string | null; message: string | null; timestamp: string }[];
+  assert.deepEqual(opgeslagen.map(({ type }) => type), ['offline', 'online', 'fout']);
+  assert.deepEqual(
+    { mac: opgeslagen[2]!.mac, code: opgeslagen[2]!.code, message: opgeslagen[2]!.message, timestamp: opgeslagen[2]!.timestamp },
+    fout.data,
+  );
+  stroom.sluit();
+  setBrewSessionStatus(sessie.id, 'klaar');
 });
 
 test('meerdere browsers krijgen allemaal de updates', async () => {
