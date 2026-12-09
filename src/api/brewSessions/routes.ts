@@ -1,3 +1,4 @@
+import { getMeasurements } from '../../database/brewSessions/measurements.ts';
 import { getBrewSession, listBrewSessions, type BrewSession as Sessie } from '../../database/brewSessions/queries.ts';
 import { getLaatsteStatus } from '../../mqtt/brouwStatus.ts';
 import { getLaatsteMelding } from '../../mqtt/melding.ts';
@@ -10,6 +11,8 @@ import {
   BrewSessionList,
   BrewSessionParams,
   BrewSessionQuery,
+  MeasurementList,
+  MeasurementQuery,
   RunBrewSessionResult,
   StartBrewSessionInput,
 } from './schemas.ts';
@@ -54,6 +57,25 @@ brewSessions.route({
     const sessie = getBrewSession(params.id);
     if (!sessie) throw new HttpFout(404, `brouwsessie ${params.id} niet gevonden`);
     return metMelding(sessie);
+  },
+});
+
+brewSessions.route({
+  method: 'get',
+  path: '/:id/measurements',
+  summary: 'Metingen van een brouwsessie',
+  description:
+    'De metingen (brouwer/<mac>/sensor/<naam>) die binnenkwamen terwijl de sessie op haar installatie liep, in volgorde ' +
+    'van tijd, bv. voor een grafiek. Met ?sensor= alleen die van één sensor. Een sessie zonder metingen, of een sensor ' +
+    'zonder metingen, geeft een lege lijst.',
+  params: BrewSessionParams,
+  query: MeasurementQuery,
+  response: MeasurementList,
+  responseDescription: 'De metingen, oudste eerst',
+  errors: { 404: 'Er bestaat geen brouwsessie met dit id (ze kan uit de historiek gevallen zijn)' },
+  handler: ({ params, query }) => {
+    if (!getBrewSession(params.id)) throw new HttpFout(404, `brouwsessie ${params.id} niet gevonden`);
+    return getMeasurements(params.id, query.sensor);
   },
 });
 

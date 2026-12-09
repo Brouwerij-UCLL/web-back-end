@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { saveMeasurement } from '../database/brewSessions/measurements.ts';
+import { getRunningBrewSession } from '../database/brewSessions/queries.ts';
 import { deleteDevice, getDevice, getSensorUnit, saveDeviceInfo, saveDeviceStatus, saveReading } from '../database/devices/queries.ts';
 import { gebeurtenissen } from '../events.ts';
 import { ontdubbelNamen, planOpruimen } from './ontdubbelen.ts';
@@ -71,7 +73,11 @@ export function verwerkMeting(mac: string, sensor: string, payload: string): voi
     return;
   }
   const at = saveReading(mac, 'sensor', sensor, String(value));
-  gebeurtenissen.emit('meting', { mac, sensor, value, unit: getSensorUnit(mac, sensor), at });
+  const unit = getSensorUnit(mac, sensor);
+  // Loopt er op dit toestel een sessie (gestart of bezig), dan hoort de meting bij die sessie.
+  const sessie = getRunningBrewSession(mac);
+  if (sessie) saveMeasurement({ session_id: sessie.id, device_mac: mac, sensor, value, unit, timestamp: at });
+  gebeurtenissen.emit('meting', { mac, sensor, value, unit, at });
 }
 
 // brouwer/<mac>/actuator/<naam>/state: de toestand, bv. "on", "off" of een getal 0-100.
