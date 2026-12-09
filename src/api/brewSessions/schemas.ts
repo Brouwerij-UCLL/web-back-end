@@ -242,6 +242,38 @@ export const BrewSessionParams = z
   .object({ id: z.coerce.number().int().positive().meta({ description: 'Id van de brouwsessie', example: 1 }) })
   .meta({ example: { id: 1 } });
 
+// ----- Metingen van een sessie: GET /api/brew-sessions/{id}/measurements -----
+
+export const MeasurementQuery = z
+  .object({
+    sensor: z
+      .string()
+      .trim()
+      .min(1, 'sensor mag niet leeg zijn')
+      .optional()
+      .meta({ description: 'Alleen de metingen van deze sensor, bv. temperatuur; zonder: alle sensoren', example: 'temperatuur' }),
+  })
+  .meta({ example: { sensor: 'temperatuur' } });
+
+const metingVoorbeeld = [
+  { device_mac: '3c0f02d73ff4', sensor: 'temperatuur', value: 64.9, unit: '°C', timestamp: '2026-12-08 09:41:00' },
+  { device_mac: '3c0f02d73ff4', sensor: 'temperatuur', value: 65.3, unit: '°C', timestamp: '2026-12-08 09:41:05' },
+  { device_mac: '3c0f02d73ff4', sensor: 'temperatuur', value: 65.8, unit: '°C', timestamp: '2026-12-08 09:41:10' },
+];
+
+export const Measurement = z.object({
+  device_mac: z.string().meta({ description: 'Het toestel dat de meting stuurde' }),
+  sensor: z.string(),
+  value: z.number(),
+  unit: z.string().nullable().meta({ description: 'Eenheid uit het info-bericht van het toestel, bv. °C; null als onbekend' }),
+  timestamp: z.string().meta({ description: 'Wanneer de back-end de meting ontving ("JJJJ-MM-DD uu:mm:ss", UTC)' }),
+});
+
+export const MeasurementList = z.array(Measurement).meta({
+  description: 'De metingen in volgorde van tijd, oudste eerst',
+  example: metingVoorbeeld,
+});
+
 export const RunBrewSessionResult = z
   .object({
     id: z.number().int(),
