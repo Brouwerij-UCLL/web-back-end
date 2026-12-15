@@ -113,9 +113,15 @@ test('metingen, toestanden en fouten worden gemeld voor de live updates', () => 
   gebeurtenissen.off('fout', opFout);
 
   const zonderTijd = gemeld.map((e) => {
-    const { at, ...rest } = e as { at: string };
-    assert.match(at, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
-    return rest;
+    const { soort, ...gegevens } = e as { soort: string; at?: string; timestamp?: string };
+    if (soort === 'fout') {
+      const { timestamp, ...rest } = gegevens;
+      assert.match(timestamp ?? '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      return { soort, ...rest };
+    }
+    const { at, ...rest } = gegevens;
+    assert.match(at ?? '', /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    return { soort, ...rest };
   });
   assert.deepEqual(zonderTijd, [
     { soort: 'meting', mac, sensor: 'temperatuur', value: 67, unit: '°C' },
