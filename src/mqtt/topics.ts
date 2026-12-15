@@ -8,6 +8,7 @@ export const subscribedTopics = [
   'brouwer/+/ack',
   'brouwer/+/brouw/verslag',
   'brouwer/+/brouw/melding',
+  'brouwer/+/brouw/status',
 ];
 
 // Status van de back-end zelf (retained): "online", of "offline" als last will. Toestellen kunnen erop

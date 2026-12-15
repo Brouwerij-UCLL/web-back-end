@@ -13,11 +13,14 @@ import { HttpFout } from '../openapi/route.ts';
 // QoS 1. Pas na haar ack verandert de sessie; weigert ze of antwoordt ze niet, dan blijft alles zoals het was.
 //
 //   start   gestart            -> bezig        het gepushte recept laten beginnen
-//   next    bezig, niet gepauzeerd             naar de volgende stap van het recept
+//   next    gestart, of bezig en niet gepauzeerd: volgende stap; op het receptoverzicht hetzelfde als start
+//           (de melding "start" van de ketel zet de sessie dan op bezig)
 //   pause   bezig, niet gepauzeerd -> gepauzeerd
 //   resume  bezig, gepauzeerd  -> niet gepauzeerd
+//   stop    gestart of bezig   -> mislukt      stoppen (met verslag) of annuleren op het receptoverzicht
+// Het scherm van de ketel beslist; het kan weigeren met een reden (502), bv. "de ketel warmt nog op voor stap 1".
 
-export type SessieOpdracht = 'start' | 'next' | 'pause' | 'resume';
+export type SessieOpdracht = 'start' | 'next' | 'pause' | 'resume' | 'stop';
 
 type Regel = {
   mag: (sessie: BrewSession) => boolean; // mag de opdracht in deze toestand?
@@ -34,8 +37,8 @@ const REGELS: Record<SessieOpdracht, Regel> = {
     naAck: (id) => setBrewSessionStatus(id, 'bezig'),
   },
   next: {
-    mag: (s) => s.status === 'bezig' && !s.paused,
-    waarom: 'alleen een bezige sessie die niet gepauzeerd is, kan naar de volgende stap',
+    mag: (s) => s.status === 'gestart' || (s.status === 'bezig' && !s.paused),
+    waarom: 'alleen een gestarte sessie, of een bezige die niet gepauzeerd is, kan naar de volgende stap',
     verb: 'niet naar de volgende stap',
     naAck: () => {},
   },
@@ -50,6 +53,12 @@ const REGELS: Record<SessieOpdracht, Regel> = {
     waarom: 'alleen een gepauzeerde sessie kan verdergaan',
     verb: 'niet verdergegaan',
     naAck: (id) => setBrewSessionPaused(id, false),
+  },
+  stop: {
+    mag: (s) => s.status === 'gestart' || s.status === 'bezig',
+    waarom: 'alleen een sessie die gestart of bezig is, kan stoppen',
+    verb: 'niet gestopt',
+    naAck: (id) => setBrewSessionStatus(id, 'mislukt'),
   },
 };
 

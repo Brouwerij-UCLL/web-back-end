@@ -27,6 +27,7 @@ const doorgestuurd = [
   'actuator.state',
   'fout',
   'brouw.melding',
+  'brouw.status',
 ] as const satisfies (keyof Gebeurtenissen)[];
 
 function stuur(res: Response, event: string, data: unknown): void {

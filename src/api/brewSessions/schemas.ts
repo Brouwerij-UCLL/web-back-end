@@ -190,23 +190,44 @@ const sessieVoorbeeld = {
   recipe_snapshot: geschaaldReceptVoorbeeld,
   report: null,
   mac: '3c0f02d73ff4',
-  last_message: { nr: '22', naam: 'Maischen stap 2', since: '2026-12-01 09:41:12', at: '2026-12-01 09:43:57' },
+  last_message: { nr: '1234', naam: 'volgende_stap', stap: 2, since: '2026-12-01 09:41:12', at: '2026-12-01 09:41:12' },
+  live_status: { fase: 'maischen', stap: 2, doel: 63, rest: 754, pauze: false, at: '2026-12-01 09:43:57' },
 };
 
 export const BrewMessage = z
-  .object({
-    nr: z.string().meta({ description: 'Nummer van de melding, zoals de ketel het stuurt' }),
-    naam: z.string().meta({ description: 'Tekst van de melding' }),
-    since: z.string().meta({ description: 'Sinds wanneer deze melding geldt ("JJJJ-MM-DD uu:mm:ss", UTC)' }),
+  .looseObject({
+    nr: z.string().meta({ description: 'Nummer van de melding, zoals de ketel het stuurt (alleen om dubbele te herkennen)' }),
+    naam: z.string().meta({ description: 'Soort melding, bv. volgende_stap, hop_alarm, pauze, stop' }),
+    since: z.string().meta({ description: 'Wanneer deze melding binnenkwam ("JJJJ-MM-DD uu:mm:ss", UTC)' }),
     at: z.string().meta({ description: 'Wanneer ze het laatst binnenkwam ("JJJJ-MM-DD uu:mm:ss", UTC)' }),
   })
-  .meta({ description: 'Laatste melding van de ketel (brouwer/<mac>/brouw/melding)' });
+  .meta({
+    description:
+      'Laatste melding van de ketel (brouwer/<mac>/brouw/melding), met de extra velden van de ketel ' +
+      '(bv. stap, hop, extra, sg, ph, fase, reden)',
+  });
+
+export const BrewStatus = z
+  .looseObject({
+    fase: z.string().meta({ description: 'geen, maischen, spoelen of koken' }),
+    stap: z.number().nullable().optional().meta({ description: 'Huidige maischstap' }),
+    doel: z.number().nullable().optional().meta({ description: 'Doeltemperatuur in °C' }),
+    rest: z.number().nullable().optional().meta({ description: 'Resterende seconden van de stap of van het koken' }),
+    pauze: z.boolean().optional(),
+    at: z.string().meta({ description: 'Wanneer deze toestand binnenkwam ("JJJJ-MM-DD uu:mm:ss", UTC)' }),
+  })
+  .meta({ description: 'Laatste toestand van de ketel (brouwer/<mac>/brouw/status, ongeveer elke seconde)' });
 
 export const BrewSessionDetail = BrewSessionBase.extend({
   last_message: BrewMessage.nullable().meta({
     description:
-      'Wat de ketel nu meldt (brouwer/<mac>/brouw/melding); alleen bij een sessie die gestart of bezig is, anders null. ' +
-      'Live volgen via /api/events (brouw.melding).',
+      'Laatste melding van de ketel (brouwer/<mac>/brouw/melding); alleen bij een sessie die gestart of bezig is, ' +
+      'anders null. Live volgen via /api/events (brouw.melding).',
+  }),
+  live_status: BrewStatus.nullable().meta({
+    description:
+      'Laatste toestand van de ketel (brouwer/<mac>/brouw/status); alleen bij een sessie die gestart of bezig is, ' +
+      'anders null. Live volgen via /api/events (brouw.status).',
   }),
 }).meta({ example: sessieVoorbeeld });
 
@@ -230,12 +251,12 @@ export const RunBrewSessionResult = z
   })
   .meta({ example: { id: 1, status: 'bezig', mac: '3c0f02d73ff4', message_id: '7f3a9c2e' } });
 
-// ----- Besturen tijdens het brouwen: POST /api/brew-sessions/{id}/next, /pause, /resume -----
+// ----- Besturen tijdens het brouwen: POST /api/brew-sessions/{id}/next, /pause, /resume, /stop -----
 
 export const BrewSessionCommandResult = z
   .object({
     id: z.number().int(),
-    command: z.enum(['next', 'pause', 'resume']).meta({ description: 'De opdracht die de installatie bevestigde' }),
+    command: z.enum(['next', 'pause', 'resume', 'stop']).meta({ description: 'De opdracht die de installatie bevestigde' }),
     status: z.enum(BREW_SESSION_STATUSES),
     paused: z.boolean().meta({ description: 'Of de installatie nu gepauzeerd is' }),
     mac: z.string().meta({ description: 'De installatie die de opdracht bevestigde' }),

@@ -42,8 +42,9 @@ export function startMqtt(): MqttClient {
     });
   });
 
-  mqttClient.on('message', (topic: string, message: Buffer) => {
-    handleMessage(topic, message.toString());
+  mqttClient.on('message', (topic: string, message: Buffer, packet) => {
+    // packet.retain: de broker levert een bewaarde kopie af (net na het abonneren), geen nieuw bericht.
+    handleMessage(topic, message.toString(), packet.retain);
   });
 
   mqttClient.on('close', () => setPublisher(undefined));
