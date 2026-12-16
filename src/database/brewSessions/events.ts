@@ -1,16 +1,15 @@
 import { db } from '../db.ts';
 
-export type BrewSessionEventType = 'fout' | 'offline' | 'online';
+export type BrewSessionEventType = 'fout' | 'offline' | 'online' | 'brouw.status';
 
 export function saveBrewSessionEvent(
   sessionId: number,
   type: BrewSessionEventType,
-  mac: string,
+  deviceMac: string,
   timestamp: string,
-  code: string | null = null,
-  message: string | null = null,
+  data: unknown,
 ): void {
   db.prepare(
-    'INSERT INTO brew_session_events (session_id, type, mac, code, message, timestamp) VALUES (?, ?, ?, ?, ?, ?)',
-  ).run(sessionId, type, mac, code, message, timestamp);
+    'INSERT INTO brew_session_events (session_id, device_mac, type, data, timestamp) VALUES (?, ?, ?, ?, ?)',
+  ).run(sessionId, deviceMac, type, JSON.stringify(data), timestamp);
 }
