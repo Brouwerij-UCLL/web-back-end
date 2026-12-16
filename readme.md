@@ -160,6 +160,8 @@ Een nieuw toestel met een bezette naam krijgt meteen een cijfer; bij een statusw
 
 `POST /api/devices/{mac}/recipe` met `{"recipe_id": 1}` stuurt het volledige recept (zoals `GET /api/recipes/{id}`, dus met maischema, hop, water en vergistingsschema) naar dat ene toestel: `brouwer/<mac>/cmd/recept`, QoS 2, als `{"message_id": "…", "data": {…recept…}}`. Het MAC-adres in het pad bepaalt voor wie het recept is, bv. de brouwketel of de vergistingsketel.
 
+`POST /api/devices/{mac}/cmd/send/{cmd}` stuurt een willekeurige opdracht naar dat ene toestel: `brouwer/<mac>/cmd/<cmd>`, QoS 1, als `{"message_id": "…", "data": {…body…}}`. De JSON-body is de inhoud van de opdracht (zonder body is `data` `{}`). Er wordt niet gecontroleerd of de opdracht in de `commands` van het toestel staat. Antwoorden: `200` na de `ack`, `404` (onbekend toestel), `409` (offline), `502` (toestel weigerde), `503` (geen broker), `504` (geen ack binnen 10 s).
+
 Het toestel bevestigt op `brouwer/<mac>/ack` met `{"message_id": "…", "ok": true}`, of `{"message_id": "…", "ok": false, "fout": "…"}`. Het endpoint wacht daarop en antwoordt `200` (geladen), `502` (toestel weigerde), `504` (geen ack binnen 10 s), `409` (toestel offline of `recept` staat niet in zijn `commands`) of `503` (geen verbinding met de broker).
 
 ### Brouwsessie laten beginnen

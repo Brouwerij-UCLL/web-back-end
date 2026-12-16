@@ -68,3 +68,27 @@ export const SendRecipeResult = z
   .meta({ example: { mac: 'a4cf12b3c8e0', recipe_id: 1, message_id: 'b41d07aa', ok: true } });
 
 export const DeviceList = z.array(Device).meta({ example: [ketel] });
+
+export const SendCommandParams = DeviceParams.extend({
+  cmd: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,50}$/, 'cmd mag alleen letters, cijfers, - en _ bevatten')
+    .meta({ description: 'De opdracht: het laatste deel van het topic brouwer/<mac>/cmd/<cmd>, bv. setpoint', example: 'setpoint' }),
+}).meta({ example: { mac: 'a4cf12b3c8e0', cmd: 'setpoint' } });
+
+export const SendCommandInput = z
+  .record(z.string(), z.unknown())
+  .optional()
+  .meta({
+    description: 'De inhoud van de opdracht: gaat ongewijzigd mee als data. Zonder body is data een leeg object {}',
+    example: { temperatuur: 65 },
+  });
+
+export const SendCommandResult = z
+  .object({
+    mac: z.string(),
+    cmd: z.string(),
+    message_id: z.string().meta({ description: 'Id van de opdracht; het toestel bevestigde met dezelfde message_id' }),
+    ok: z.literal(true),
+  })
+  .meta({ example: { mac: 'a4cf12b3c8e0', cmd: 'setpoint', message_id: 'b41d07aa', ok: true } });
