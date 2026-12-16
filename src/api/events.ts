@@ -11,7 +11,7 @@ import { gebeurtenissen, type Gebeurtenissen } from '../events.ts';
 //   event: device.removed  data: {"mac": "..."}
 //   event: meting          data: {"mac", "sensor", "value", "unit", "at"}
 //   event: actuator.state  data: {"mac", "actuator", "state", "at"}
-//   event: fout            data: {"mac", "code", "message", "at"}
+//   event: fout            data: {"mac", "code", "message", "timestamp"}
 //   event: brouw.melding   data: {"mac", "session_id", "nr", "naam", "at", ...extra velden van de ketel}
 //   event: brouw.status    data: {"mac", "session_id", "fase", "stap", "doel", "rest", "pauze", "at"} (~elke seconde)
 //   event: brouwsessie.status data: {"id", "mac", "recipe_id", "status", "paused", "started_at", "ended_at", "at"}

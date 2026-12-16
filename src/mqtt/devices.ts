@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { saveBrewSessionEvent } from '../database/brewSessions/events.ts';
+import { getRunningBrewSession } from '../database/brewSessions/queries.ts';
 import { deleteDevice, getDevice, getSensorUnit, saveDeviceInfo, saveDeviceStatus, saveReading } from '../database/devices/queries.ts';
 import { gebeurtenissen } from '../events.ts';
 import { ontdubbelNamen, planOpruimen } from './ontdubbelen.ts';
@@ -56,9 +58,16 @@ export function verwerkStatus(mac: string, payload: string): void {
     console.warn(`[TOESTEL] ${mac}: onbekende status "${payload}", genegeerd`);
     return;
   }
+  const wasOnline = getDevice(mac)?.online ?? false;
   const device = saveDeviceStatus(mac, status === 'online');
   console.log(`[TOESTEL] ${mac} is ${status}`);
   gebeurtenissen.emit('device.status', { mac, online: device.online, last_seen: device.last_seen! });
+  if (wasOnline !== device.online) {
+    const sessie = getRunningBrewSession(mac);
+    if (sessie) {
+      saveBrewSessionEvent(sessie.id, status, mac, new Date().toISOString());
+    }
+  }
   ontdubbelNamen({ opruimen: false }); // wie online is, houdt de naam zonder cijfer
   planOpruimen();
 }
@@ -101,5 +110,10 @@ export function verwerkFout(mac: string, payload: string): void {
     return;
   }
   console.warn(`[FOUT] ${mac}: ${fout.code ? `${fout.code}: ` : ''}${fout.message}`);
-  gebeurtenissen.emit('fout', { mac, code: fout.code ?? null, message: fout.message, at: new Date().toISOString().slice(0, 19).replace('T', ' ') });
+  const timestamp = new Date().toISOString();
+  const sessie = getRunningBrewSession(mac);
+  if (sessie) {
+    saveBrewSessionEvent(sessie.id, 'fout', mac, timestamp, fout.code ?? null, fout.message);
+  }
+  gebeurtenissen.emit('fout', { mac, code: fout.code ?? null, message: fout.message, timestamp });
 }
