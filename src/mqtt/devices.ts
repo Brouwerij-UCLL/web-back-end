@@ -65,7 +65,7 @@ export function verwerkStatus(mac: string, payload: string): void {
   if (wasOnline !== device.online) {
     const sessie = getRunningBrewSession(mac);
     if (sessie) {
-      saveBrewSessionEvent(sessie.id, status, mac, new Date().toISOString());
+      saveBrewSessionEvent(sessie.id, status, mac, new Date().toISOString(), { status });
     }
   }
   ontdubbelNamen({ opruimen: false }); // wie online is, houdt de naam zonder cijfer
@@ -113,7 +113,7 @@ export function verwerkFout(mac: string, payload: string): void {
   const timestamp = new Date().toISOString();
   const sessie = getRunningBrewSession(mac);
   if (sessie) {
-    saveBrewSessionEvent(sessie.id, 'fout', mac, timestamp, fout.code ?? null, fout.message);
+    saveBrewSessionEvent(sessie.id, 'fout', mac, timestamp, { code: fout.code ?? null, message: fout.message });
   }
   gebeurtenissen.emit('fout', { mac, code: fout.code ?? null, message: fout.message, timestamp });
 }

@@ -1,12 +1,14 @@
 import { z } from 'zod';
-import { getRunningBrewSession } from '../database/brewSessions/queries.ts';
+import { saveBrewSessionEvent } from '../database/brewSessions/events.ts';
+import { getRunningBrewSession, setBrewSessionStatus } from '../database/brewSessions/queries.ts';
 import { gebeurtenissen } from '../events.ts';
 
 // brouwer/<mac>/brouw/status: de toestand van de ketel, ongeveer elke seconde en retained, bv.
 // {"fase": "maischen", "stap": 2, "doel": 63, "rest": 754, "pauze": false}. fase is geen, maischen, spoelen of
 // koken; rest = resterende seconden van de stap of van het koken. De back-end houdt per installatie alleen de
-// laatste toestand bij (in het geheugen; retained, dus na een herstart meteen terug) en stuurt elke toestand
-// live door als brouw.status. Extra velden van de ketel blijven behouden. Een leeg bericht wist de toestand.
+// laatste toestand in het geheugen bij en stuurt elke toestand live door als brouw.status. Extra velden blijven
+// behouden. Tijdens een lopende sessie wordt elk statusbericht ook als gebeurtenis bewaard. Een leeg bericht wist
+// de toestand.
 
 export const BrouwStatus = z.looseObject({
   fase: z.string().trim().min(1),
@@ -19,6 +21,7 @@ export const BrouwStatus = z.looseObject({
 export type LaatsteStatus = z.infer<typeof BrouwStatus> & { at: string };
 
 const laatste = new Map<string, LaatsteStatus>();
+const geenSessieGemeld = new Set<string>();
 
 const nu = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 
@@ -48,13 +51,27 @@ export function verwerkBrouwStatus(mac: string, payload: string): LaatsteStatus 
   const status: LaatsteStatus = { ...resultaat.data, at: nu() };
   laatste.set(mac, status);
   const sessie = getRunningBrewSession(mac);
+  if (sessie) {
+    geenSessieGemeld.delete(mac);
+    saveBrewSessionEvent(sessie.id, 'brouw.status', mac, status.at, resultaat.data);
+    if (sessie.status === 'gestart' && status.fase.toLowerCase() !== 'geen') {
+      setBrewSessionStatus(sessie.id, 'bezig');
+    }
+  } else if (!geenSessieGemeld.has(mac)) {
+    console.warn(`[STATUS] ${mac}: geen lopende brouwsessie; brouw/status genegeerd`);
+    geenSessieGemeld.add(mac);
+  }
   gebeurtenissen.emit('brouw.status', { ...status, mac, session_id: sessie?.id ?? null });
   return status;
 }
 
-gebeurtenissen.on('device.removed', ({ mac }) => laatste.delete(mac));
+gebeurtenissen.on('device.removed', ({ mac }) => {
+  laatste.delete(mac);
+  geenSessieGemeld.delete(mac);
+});
 
 // Voor tests: alle toestanden vergeten.
 export function wisStatussen(): void {
   laatste.clear();
+  geenSessieGemeld.clear();
 }

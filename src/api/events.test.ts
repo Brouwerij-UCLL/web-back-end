@@ -147,14 +147,54 @@ test('fout en statuswijzigingen worden bij de lopende sessie bewaard en fouten l
   const fout = await stroom.volgend();
 
   const opgeslagen = db
-    .prepare('SELECT type, mac, code, message, timestamp FROM brew_session_events WHERE session_id = ? ORDER BY id')
-    .all(sessie.id) as { type: string; mac: string; code: string | null; message: string | null; timestamp: string }[];
+    .prepare('SELECT type, device_mac, data, timestamp FROM brew_session_events WHERE session_id = ? ORDER BY id')
+    .all(sessie.id) as { type: string; device_mac: string; data: string; timestamp: string }[];
   assert.deepEqual(opgeslagen.map(({ type }) => type), ['offline', 'online', 'fout']);
   assert.deepEqual(
-    { mac: opgeslagen[2]!.mac, code: opgeslagen[2]!.code, message: opgeslagen[2]!.message, timestamp: opgeslagen[2]!.timestamp },
-    fout.data,
+    {
+      device_mac: opgeslagen[2]!.device_mac,
+      data: JSON.parse(opgeslagen[2]!.data),
+      timestamp: opgeslagen[2]!.timestamp,
+    },
+    {
+      device_mac: 'a4cf12b3c8e0',
+      data: { code: 'DEKSEL', message: 'Deksel staat open' },
+      timestamp: fout.data.timestamp,
+    },
   );
   stroom.sluit();
+  setBrewSessionStatus(sessie.id, 'klaar');
+});
+
+test('brouw/status wordt bij de lopende sessie bewaard en de eerste actieve toestand start de sessie', () => {
+  const sessie = createBrewSession({
+    recipe_id: null,
+    volume_l: null,
+    scale_factor: null,
+    recipe_snapshot: {},
+    mac: 'a4cf12b3c8e0',
+  });
+
+  handleMessage(
+    'brouwer/a4cf12b3c8e0/brouw/status',
+    JSON.stringify({ fase: 'maischen', stap: 2, doel: 63, rest: 754, pauze: false }),
+  );
+  handleMessage(
+    'brouwer/a4cf12b3c8e0/brouw/status',
+    JSON.stringify({ fase: 'maischen', stap: 2, doel: 63, rest: 753, pauze: false }),
+  );
+
+  const opgeslagen = db
+    .prepare('SELECT session_id, device_mac, type, data, timestamp FROM brew_session_events WHERE session_id = ? ORDER BY id')
+    .all(sessie.id) as { session_id: number; device_mac: string; type: string; data: string; timestamp: string }[];
+  assert.equal(opgeslagen.length, 2);
+  assert.deepEqual(
+    { session_id: opgeslagen[0]!.session_id, device_mac: opgeslagen[0]!.device_mac, type: opgeslagen[0]!.type },
+    { session_id: sessie.id, device_mac: 'a4cf12b3c8e0', type: 'brouw.status' },
+  );
+  assert.deepEqual(JSON.parse(opgeslagen[0]!.data), { fase: 'maischen', stap: 2, doel: 63, rest: 754, pauze: false });
+  assert.ok(opgeslagen[0]!.timestamp);
+  assert.equal((db.prepare('SELECT status FROM brew_sessions WHERE id = ?').get(sessie.id) as { status: string }).status, 'bezig');
   setBrewSessionStatus(sessie.id, 'klaar');
 });
 
