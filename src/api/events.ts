@@ -1,10 +1,11 @@
 import { Router, type Request, type Response } from 'express';
 import { getDevices } from '../database/devices/queries.ts';
+import { lopendeSessies } from './brewSessions/live.ts';
 import { gebeurtenissen, type Gebeurtenissen } from '../events.ts';
 
 // Live updates voor de front-end met Server-Sent Events (EventSource in de browser) op GET /api/events.
-// Bij het verbinden komt eerst een snapshot met alle toestellen, daarna elke wijziging:
-//   event: snapshot        data: {"devices": [...]}
+// Bij het verbinden komt eerst een snapshot met de huidige toestand, daarna elke wijziging:
+//   event: snapshot        data: {"devices": [...], "sessions": [ de lopende sessies, zoals GET /api/brew-sessions ]}
 //   event: device.status   data: {"mac": "...", "online": true, "last_seen": "..."}
 //   event: device.updated  data: { het volledige toestel, zoals GET /api/devices/{mac} }
 //   event: device.removed  data: {"mac": "..."}
@@ -13,6 +14,7 @@ import { gebeurtenissen, type Gebeurtenissen } from '../events.ts';
 //   event: fout            data: {"mac", "code", "message", "timestamp"}
 //   event: brouw.melding   data: {"mac", "session_id", "nr", "naam", "at", ...extra velden van de ketel}
 //   event: brouw.status    data: {"mac", "session_id", "fase", "stap", "doel", "rest", "pauze", "at"} (~elke seconde)
+//   event: brouwsessie.status data: {"id", "mac", "recipe_id", "status", "paused", "started_at", "ended_at", "at"}
 
 export const eventsRouter = Router();
 
@@ -28,6 +30,7 @@ const doorgestuurd = [
   'fout',
   'brouw.melding',
   'brouw.status',
+  'brouwsessie.status',
 ] as const satisfies (keyof Gebeurtenissen)[];
 
 function stuur(res: Response, event: string, data: unknown): void {
@@ -43,7 +46,7 @@ eventsRouter.get('/', (req: Request, res: Response) => {
   });
   // Na een weggevallen verbinding probeert de browser het na 3 s opnieuw en krijgt hij een nieuwe snapshot.
   res.write('retry: 3000\n\n');
-  stuur(res, 'snapshot', { devices: getDevices() });
+  stuur(res, 'snapshot', { devices: getDevices(), sessions: lopendeSessies() });
 
   const luisteraars = doorgestuurd.map((event) => {
     const luisteraar = (data: unknown) => stuur(res, event, data);

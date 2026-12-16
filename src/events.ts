@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import type { BrewSessionStatus } from './database/brewSessions/queries.ts';
 import type { Device } from './database/devices/queries.ts';
 
 // Gebeurtenissen binnen de back-end, bv. van MQTT naar de live updates voor de front-end.
@@ -15,6 +16,19 @@ export type Gebeurtenissen = {
   'brouw.melding': [{ mac: string; session_id: number | null; nr: string; naam: string; at: string; [veld: string]: unknown }];
   // Toestand van de ketel (brouw/status), ongeveer elke seconde.
   'brouw.status': [{ mac: string; session_id: number | null; at: string; [veld: string]: unknown }];
+  // Een brouwsessie is nieuw of veranderde van status (gestart, bezig, klaar, mislukt) of pauze.
+  'brouwsessie.status': [
+    {
+      id: number;
+      mac: string | null;
+      recipe_id: number | null;
+      status: BrewSessionStatus;
+      paused: boolean;
+      started_at: string;
+      ended_at: string | null;
+      at: string;
+    },
+  ];
 };
 
 export const gebeurtenissen = new EventEmitter<Gebeurtenissen>();

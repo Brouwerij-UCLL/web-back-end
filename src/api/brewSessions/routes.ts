@@ -1,7 +1,6 @@
-import { getBrewSession, listBrewSessions, type BrewSession as Sessie } from '../../database/brewSessions/queries.ts';
-import { getLaatsteStatus } from '../../mqtt/brouwStatus.ts';
-import { getLaatsteMelding } from '../../mqtt/melding.ts';
+import { getBrewSession, listBrewSessions } from '../../database/brewSessions/queries.ts';
 import { createRoutes, HttpFout } from '../openapi/route.ts';
+import { metMelding } from './live.ts';
 import { runBrewSession, stuurSessieOpdracht } from './run.ts';
 import {
   BrewSession,
@@ -16,14 +15,6 @@ import {
 import { startBrewSession } from './start.ts';
 
 export const brewSessions = createRoutes('/api/brew-sessions', 'brouwsessies');
-
-// Voegt de laatste melding en toestand van de ketel toe, alleen bij een sessie die nog loopt (gestart of bezig).
-function metMelding(sessie: Sessie) {
-  const loopt = (sessie.status === 'gestart' || sessie.status === 'bezig') && sessie.mac !== null;
-  const last_message = loopt ? (getLaatsteMelding(sessie.mac!) ?? null) : null;
-  const live_status = loopt ? (getLaatsteStatus(sessie.mac!) ?? null) : null;
-  return { ...sessie, recipe_snapshot: sessie.recipe_snapshot as Record<string, unknown>, last_message, live_status };
-}
 
 brewSessions.route({
   method: 'get',

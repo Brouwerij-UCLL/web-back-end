@@ -9,7 +9,9 @@ const { app } = await import('../app.ts');
 const { handleMessage } = await import('../mqtt/handlers.ts');
 const { gebeurtenissen } = await import('../events.ts');
 const { db } = await import('../database/db.ts');
-const { createBrewSession, setBrewSessionStatus } = await import('../database/brewSessions/queries.ts');
+const { createBrewSession, saveBrewReport, setBrewSessionStatus } = await import('../database/brewSessions/queries.ts');
+
+const pick = ({ id, status, paused }: { id: number; status: string; paused: boolean }) => ({ id, status, paused });
 
 type Bericht = { event: string; data: any };
 
@@ -72,6 +74,90 @@ test('bij het verbinden komt eerst een snapshot met alle toestellen', async () =
   stroom.sluit();
 });
 
+test('de snapshot bevat de lopende brouwsessies met de laatste stap van hun ketel', async () => {
+  const KETEL = 'b4cf12b3c8e0';
+  handleMessage(`brouwer/${KETEL}/info`, JSON.stringify({ type: 'ketel' }));
+  handleMessage(`brouwer/${KETEL}/status`, 'online');
+  const sessie = (status: string) =>
+    Number(db.prepare("INSERT INTO brew_sessions (recipe_snapshot, status, mac) VALUES ('{\"name\":\"Boheems Goud\"}', ?, ?)").run(status, KETEL).lastInsertRowid);
+  const afgelopen = sessie('klaar');
+  const lopend = sessie('bezig');
+  handleMessage(`brouwer/${KETEL}/brouw/melding`, JSON.stringify({ nr: '22', naam: 'Maischen stap 2', stap: 2 }));
+  handleMessage(`brouwer/${KETEL}/brouw/status`, JSON.stringify({ fase: 'maischen', stap: 2, doel: 63, rest: 754, pauze: false }));
+
+  const stroom = await verbind();
+  const { event, data } = await stroom.volgend();
+  stroom.sluit();
+
+  assert.equal(event, 'snapshot');
+  assert.ok(Array.isArray(data.devices));
+  const ids = data.sessions.map((s: { id: number }) => s.id);
+  assert.ok(ids.includes(lopend), 'de lopende sessie staat erin');
+  assert.ok(!ids.includes(afgelopen), 'een afgelopen sessie niet');
+  const opKetel = data.sessions.find((s: { id: number }) => s.id === lopend);
+  assert.equal(opKetel.status, 'bezig');
+  assert.equal(opKetel.mac, KETEL);
+  assert.equal(opKetel.recipe_snapshot.name, 'Boheems Goud');
+  assert.equal(opKetel.last_message.naam, 'Maischen stap 2');
+  assert.equal(opKetel.last_message.stap, 2);
+  assert.deepEqual({ ...opKetel.live_status, at: undefined }, { fase: 'maischen', stap: 2, doel: 63, rest: 754, pauze: false, at: undefined });
+  db.prepare("UPDATE brew_sessions SET status = 'klaar' WHERE id = ?").run(lopend); // niet storen in latere tests
+});
+
+test('zonder lopende sessie is de lijst sessions in de snapshot leeg', async () => {
+  db.prepare("UPDATE brew_sessions SET status = 'mislukt' WHERE status IN ('gestart', 'bezig')").run();
+  const stroom = await verbind();
+  const { data } = await stroom.volgend();
+  stroom.sluit();
+  assert.deepEqual(data.sessions, []);
+});
+
+// Wacht op het volgende bericht met deze eventnaam; andere events (bv. brouw.melding) worden overgeslagen.
+async function volgendVan(stroom: { volgend: () => Promise<Bericht> }, naam: string): Promise<Bericht> {
+  for (;;) {
+    const bericht = await stroom.volgend();
+    if (bericht.event === naam) return bericht;
+  }
+}
+
+test('elke statuswijziging en pauze van een brouwsessie komt live binnen als brouwsessie.status', { timeout: 5000 }, async () => {
+  const KETEL = 'c4cf12b3c8e0';
+  let nr = 100;
+  const melding = (naam: string) => handleMessage(`brouwer/${KETEL}/brouw/melding`, JSON.stringify({ nr: String(nr++), naam }));
+  const stroom = await verbind();
+  await volgendVan(stroom, 'snapshot');
+
+  const sessie = createBrewSession({ recipe_id: null, volume_l: 20, scale_factor: 1, recipe_snapshot: { name: 'Tripel' }, mac: KETEL });
+  const gestart = (await volgendVan(stroom, 'brouwsessie.status')).data;
+  assert.deepEqual(
+    { ...gestart, at: typeof gestart.at, started_at: typeof gestart.started_at },
+    { id: sessie.id, mac: KETEL, recipe_id: null, status: 'gestart', paused: false, started_at: 'string', ended_at: null, at: 'string' },
+  );
+
+  melding('start');
+  assert.deepEqual(pick((await volgendVan(stroom, 'brouwsessie.status')).data), { id: sessie.id, status: 'bezig', paused: false });
+  melding('pauze');
+  assert.deepEqual(pick((await volgendVan(stroom, 'brouwsessie.status')).data), { id: sessie.id, status: 'bezig', paused: true });
+  melding('pauze'); // al gepauzeerd: niets veranderd, dus geen event
+  melding('hervat');
+  assert.deepEqual(pick((await volgendVan(stroom, 'brouwsessie.status')).data), { id: sessie.id, status: 'bezig', paused: false });
+  melding('stop');
+  const gestopt = (await volgendVan(stroom, 'brouwsessie.status')).data;
+  assert.deepEqual(pick(gestopt), { id: sessie.id, status: 'mislukt', paused: false });
+  assert.equal(typeof gestopt.ended_at, 'string', 'een afgelopen sessie heeft een eindtijd');
+  stroom.sluit();
+});
+
+test('een verslag van de ketel sluit de sessie live af als klaar', { timeout: 5000 }, async () => {
+  const KETEL = 'd4cf12b3c8e0';
+  const sessie = createBrewSession({ recipe_id: null, volume_l: 20, scale_factor: 1, recipe_snapshot: { name: 'Saison' }, mac: KETEL });
+  const stroom = await verbind();
+  await volgendVan(stroom, 'snapshot');
+  saveBrewReport(null, { name: 'Saison' }, { recept: 'Saison' }, false, KETEL);
+  assert.deepEqual(pick((await volgendVan(stroom, 'brouwsessie.status')).data), { id: sessie.id, status: 'klaar', paused: false });
+  stroom.sluit();
+});
+
 test('online, offline, een nieuw toestel en verwijderen komen live binnen', async () => {
   const stroom = await verbind();
   await stroom.volgend(); // snapshot
@@ -125,6 +211,85 @@ test('metingen, toestanden en fouten komen live binnen', async () => {
   const ketel = snapshot.data.devices.find((d: { mac: string }) => d.mac === 'a4cf12b3c8e0');
   assert.equal(ketel.sensors.find((s: { name: string }) => s.name === 'temperatuur').value, 66.8);
   later.sluit();
+});
+
+test('stappen en toestand van de ketel komen live binnen, met de lopende sessie', { timeout: 5000 }, async () => {
+  const KETEL = 'e4cf12b3c8e0';
+  const sessie = createBrewSession({ recipe_id: null, volume_l: 20, scale_factor: 1, recipe_snapshot: { name: 'Dubbel' }, mac: KETEL });
+  const stroom = await verbind();
+  await volgendVan(stroom, 'snapshot');
+
+  handleMessage(`brouwer/${KETEL}/brouw/melding`, JSON.stringify({ nr: '31', naam: 'Maischen stap 1', stap: 1, doel: 52 }));
+  const stap = (await volgendVan(stroom, 'brouw.melding')).data;
+  assert.equal(stap.mac, KETEL);
+  assert.equal(stap.session_id, sessie.id);
+  assert.equal(stap.nr, '31');
+  assert.equal(stap.naam, 'Maischen stap 1');
+  assert.equal(stap.stap, 1, 'extra velden van de ketel blijven behouden');
+  assert.equal(stap.doel, 52);
+  assert.ok(stap.at);
+
+  handleMessage(`brouwer/${KETEL}/brouw/status`, JSON.stringify({ fase: 'maischen', stap: 1, doel: 52, rest: 600, pauze: false }));
+  const toestand = (await volgendVan(stroom, 'brouw.status')).data;
+  assert.equal(toestand.session_id, sessie.id);
+  assert.equal(toestand.fase, 'maischen');
+  assert.equal(toestand.rest, 600);
+  assert.ok(toestand.at);
+  stroom.sluit();
+  setBrewSessionStatus(sessie.id, 'klaar'); // niet storen in latere tests
+});
+
+test('een stap zonder lopende sessie komt live binnen met session_id null', { timeout: 5000 }, async () => {
+  const stroom = await verbind();
+  await volgendVan(stroom, 'snapshot');
+  handleMessage('brouwer/f4cf12b3c8e0/brouw/melding', JSON.stringify({ nr: '1', naam: 'Klaar om te brouwen' }));
+  const stap = (await volgendVan(stroom, 'brouw.melding')).data;
+  assert.equal(stap.session_id, null);
+  stroom.sluit();
+});
+
+test('de stroom vraagt de browser om na een weggevallen verbinding opnieuw te verbinden', async () => {
+  const antwoord = await new Promise<IncomingMessage>((resolve) => get(`${baseUrl}/api/events`, resolve));
+  antwoord.setEncoding('utf8');
+  const begin = await new Promise<string>((resolve) => antwoord.once('data', resolve));
+  antwoord.destroy();
+  assert.match(begin, /^retry: \d+\n\n/, 'retry staat vooraan, vóór de snapshot');
+});
+
+test('na opnieuw verbinden komt een nieuwe snapshot met de huidige toestand en werkt alles weer', { timeout: 5000 }, async () => {
+  const KETEL = 'a5cf12b3c8e0';
+  handleMessage(`brouwer/${KETEL}/info`, JSON.stringify({ type: 'ketel', name: 'Ketel 2' }));
+  handleMessage(`brouwer/${KETEL}/status`, 'online');
+  const eerste = await verbind();
+  const voor = (await volgendVan(eerste, 'snapshot')).data;
+  assert.equal(voor.devices.find((d: { mac: string }) => d.mac === KETEL).online, true);
+  const luisteraars = gebeurtenissen.listenerCount('meting');
+
+  // De verbinding valt weg; intussen gebeurt er van alles.
+  eerste.sluit();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  handleMessage(`brouwer/${KETEL}/status`, 'offline');
+  const sessie = createBrewSession({ recipe_id: null, volume_l: 20, scale_factor: 1, recipe_snapshot: { name: 'Blond' }, mac: KETEL });
+  handleMessage(`brouwer/${KETEL}/brouw/melding`, JSON.stringify({ nr: '7', naam: 'Opwarmen' }));
+
+  // De browser verbindt opnieuw (zelfde server, geen herstart).
+  const tweede = await verbind();
+  const na = (await volgendVan(tweede, 'snapshot')).data;
+  assert.equal(na.devices.find((d: { mac: string }) => d.mac === KETEL).online, false, 'de snapshot toont wat er intussen veranderde');
+  const opKetel = na.sessions.find((s: { id: number }) => s.id === sessie.id);
+  assert.equal(opKetel.status, 'gestart');
+  assert.equal(opKetel.last_message.naam, 'Opwarmen');
+  assert.equal(gebeurtenissen.listenerCount('meting'), luisteraars, 'de oude verbinding luistert niet meer mee');
+
+  // Live updates komen weer binnen.
+  handleMessage(`brouwer/${KETEL}/sensor/temperatuur`, '21.5');
+  const meting = (await volgendVan(tweede, 'meting')).data;
+  assert.equal(meting.mac, KETEL);
+  assert.equal(meting.value, 21.5);
+  handleMessage(`brouwer/${KETEL}/status`, 'online');
+  assert.equal((await volgendVan(tweede, 'device.status')).data.online, true);
+  tweede.sluit();
+  setBrewSessionStatus(sessie.id, 'klaar');
 });
 
 test('fout en statuswijzigingen worden bij de lopende sessie bewaard en fouten live verstuurd', async () => {

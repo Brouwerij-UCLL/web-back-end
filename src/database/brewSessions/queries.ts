@@ -1,3 +1,4 @@
+import { gebeurtenissen } from '../../events.ts';
 import { db } from '../db.ts';
 import { inTransactie } from '../recepten/saveRecipe.ts';
 import { getCommentsForSessions, type BrewSessionComment } from './comments.ts';
@@ -46,6 +47,15 @@ type Rij = Omit<BrewSession, 'recipe_snapshot' | 'report' | 'paused'> & {
 
 const kolommen = 'id, recipe_id, volume_l, scale_factor, recipe_snapshot, report, status, started_at, ended_at, mac, paused';
 
+// Meldt live (brouwsessie.status via /api/events) dat een sessie nieuw is of van status of pauze veranderd is.
+// voor = de sessie vóór de wijziging (undefined bij een nieuwe sessie); niets gemeld als er niets veranderd is.
+function meldStatus(voor: BrewSession | undefined, na: BrewSession | undefined): void {
+  if (!na || (voor && voor.status === na.status && voor.paused === na.paused)) return;
+  const { id, mac, recipe_id, status, paused, started_at, ended_at } = na;
+  const at = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  gebeurtenissen.emit('brouwsessie.status', { id, mac, recipe_id, status, paused, started_at, ended_at, at });
+}
+
 function naarSessie(rij: Rij): BrewSession {
   return {
     ...rij,
@@ -58,13 +68,15 @@ function naarSessie(rij: Rij): BrewSession {
 // Slaat een nieuwe sessie op met status 'gestart' en geeft ze terug. In dezelfde transactie worden de oudste
 // sessies van dat recept verwijderd, zodat er hoogstens BREW_SESSION_HISTORY overblijven (de nieuwe inbegrepen).
 export function createBrewSession<Snapshot>(sessie: NewBrewSession<Snapshot>): BrewSession<Snapshot> {
-  return inTransactie(() => {
+  const nieuw = inTransactie(() => {
     const { lastInsertRowid } = db
       .prepare('INSERT INTO brew_sessions (recipe_id, volume_l, scale_factor, recipe_snapshot, mac) VALUES (?, ?, ?, ?, ?)')
       .run(sessie.recipe_id, sessie.volume_l, sessie.scale_factor, JSON.stringify(sessie.recipe_snapshot), sessie.mac ?? null);
     beperkHistoriek(sessie.recipe_id);
     return getBrewSession(Number(lastInsertRowid)) as BrewSession<Snapshot>;
   });
+  meldStatus(undefined, nieuw as BrewSession);
+  return nieuw;
 }
 
 // Verwijdert de oudste sessies van een recept, zodat er hoogstens BREW_SESSION_HISTORY overblijven.
@@ -94,7 +106,8 @@ export function saveBrewReport(
 ): BrewReportResult {
   const status: BrewSessionStatus = afgebroken ? 'mislukt' : 'klaar';
   const lopendeStatus = LOPEND.map(() => '?').join(', ');
-  return inTransactie(() => {
+  let voor: BrewSession | undefined;
+  const resultaat = inTransactie((): BrewReportResult => {
     const opMac =
       mac === null
         ? undefined
@@ -112,6 +125,7 @@ export function saveBrewReport(
             .get(recipeId, mac, ...LOPEND) as { id: number } | undefined));
 
     if (lopend) {
+      voor = getBrewSession(lopend.id);
       db.prepare("UPDATE brew_sessions SET report = ?, status = ?, paused = 0, ended_at = datetime('now') WHERE id = ?").run(
         JSON.stringify(report),
         status,
@@ -128,6 +142,8 @@ export function saveBrewReport(
     beperkHistoriek(recipeId);
     return { session: getBrewSession(Number(lastInsertRowid))!, nieuw: true };
   });
+  meldStatus(voor, resultaat.session);
+  return resultaat;
 }
 
 // De historiek van een recept: zijn bewaarde sessies, recentste eerst (hoogstens BREW_SESSION_HISTORY).
@@ -183,6 +199,14 @@ export function getBrewSession(id: number): BrewSession | undefined {
   return rij ? naarSessie({ ...rij }) : undefined;
 }
 
+// Alle sessies die nog lopen (gestart of bezig), op welke installatie ook; recentste eerst.
+export function getRunningBrewSessions(): BrewSession<Record<string, unknown>>[] {
+  const rijen = db
+    .prepare(`SELECT ${kolommen} FROM brew_sessions WHERE status IN (${LOPEND.map(() => '?').join(', ')}) ORDER BY id DESC`)
+    .all(...LOPEND) as Rij[];
+  return rijen.map((rij) => naarSessie({ ...rij }) as BrewSession<Record<string, unknown>>);
+}
+
 // De sessie die nog loopt (gestart of bezig) op deze installatie; undefined als er geen is.
 export function getRunningBrewSession(mac: string): BrewSession | undefined {
   const rij = db
@@ -199,12 +223,18 @@ export function setBrewSessionStatus(id: number, status: BrewSessionStatus): Bre
   const afgelopen = AFGELOPEN.includes(status);
   const eindtijd = afgelopen ? "datetime('now')" : 'ended_at';
   const pauze = afgelopen ? '0' : 'paused';
+  const voor = getBrewSession(id);
   db.prepare(`UPDATE brew_sessions SET status = ?, ended_at = ${eindtijd}, paused = ${pauze} WHERE id = ?`).run(status, id);
-  return getBrewSession(id);
+  const na = getBrewSession(id);
+  meldStatus(voor, na);
+  return na;
 }
 
 // Zet of de installatie van een (bezige) sessie gepauzeerd is. undefined als de sessie niet bestaat.
 export function setBrewSessionPaused(id: number, paused: boolean): BrewSession | undefined {
+  const voor = getBrewSession(id);
   db.prepare('UPDATE brew_sessions SET paused = ? WHERE id = ?').run(paused ? 1 : 0, id);
-  return getBrewSession(id);
+  const na = getBrewSession(id);
+  meldStatus(voor, na);
+  return na;
 }
